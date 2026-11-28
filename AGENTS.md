@@ -1,0 +1,39 @@
+# Opodman Code
+
+Greenfield Go CLI for persistent, isolated dev environments that run AI coding agents. Design: `SDD.md`; requirements: `specs/requirements.md`; ordered work: `specs/tasks.md`. First release supports **only OpenCode + Podman**.
+
+## Agentic workflow (spec-driven)
+
+- Before coding, read requirements (what/why), design (how), and tasks (order). Work one task at a time in dependency order; do not start a task whose dependencies or `SDD.md` §8 questions are unresolved.
+- Requirements use EARS (`WHEN ... THE SYSTEM SHALL ...`); keep implementation detail in `SDD.md`/`tasks.md`. A task is done only when its done condition and verification ids pass.
+- If code diverges from a spec, update the owning artifact in the same change. Record hard-to-reverse choices as ADRs in `docs/adr/`; never edit an accepted ADR.
+
+## OpenCode harness
+
+- `opencode.json` selects the `sdd` default agent and denies destructive shell/Podman commands. Agent and command definitions live in `.opencode/`.
+- Use `/sdd.status` before choosing work, `/sdd.task <id>` to implement one task, and `/sdd.review` after changes. The reviewer is read-only.
+
+## Architecture (hard constraints)
+
+- Core packages depend on `Agent` and `SandboxProvider` interfaces only. OpenCode/Podman specifics belong in `internal/agent/opencode` and `internal/sandbox/podman`, wired via registries. Adding a new agent or provider must not change environment lifecycle logic.
+- An environment is an independent, persistent workspace with its own id, agent, provider, mounts, network rules and sandbox id — not a language/profile, and not implicitly OpenCode+Podman. Different environments may use different combinations later.
+- Do not implement speculative integrations (Docker, Claude Code, Codex, Hermes) or claim combinations are supported before an adapter exists. Keep interfaces small; no abstractions for hypothetical features.
+- Base image / distro (Debian, Arch, Ubuntu, Alpine, etc.) is a validated, per-environment sandbox setting. Never hardcode one distro or assume one libc/package manager in core; distro-specific install/config steps belong in the agent adapter.
+
+## Runtime behavior
+
+- One managed, persistent Podman container per environment. Resolve env → load config → check provider → create if absent / start if stopped / reuse if running → ensure agent → execute. Never use disposable containers (`--rm`) for normal runs.
+- Never silently recreate a container or discard writable-layer state. Mount or base-image changes can require recreation: use an explicit consent + tested migration path; external bind data is separate from container state.
+- Only manage containers positively identified as ours via labels (`app=opodmancode`, `managed-by=opodmancode`, `environment-id=...`). Never stop/modify/remove unrelated containers.
+- Active environment lives in `~/.config/opodmancode/config.json`; `--env` overrides for one command only. `env use` must not create/start/stop/restart sandboxes. Missing active env is an error, never a silent fallback to another env/agent/provider. Removing the active env requires a replacement or explicit clear.
+- Mounts are environment-specific: resolve the cwd, canonicalize it (resolve symlinks), and require explicit authorization. An unauthorized directory must fail with the `volumes add` command, never auto-mount. Overlapping mounts and `ro`/`rw` modes are part of the model.
+- Never auto-mount the home dir, SSH, cloud credentials, browser profiles or password stores. OpenCode is installed/configured inside the sandbox, never on the host; host credentials are never copied in implicitly.
+- Network rules are per-environment and are **not** a security boundary by themselves. Podman `-p` is inbound publishing, not outbound access control. Do not advertise restrictions without a real enforcement mechanism (restricted network/proxy/firewall) plus connectivity tests. STDIO MCP servers need no port rule; HTTP/SSE do.
+- Process execution: pass argv slices to `os/exec`, never build shell strings or use `sh -c`; forward stdin/stdout/stderr and TTY for interactive sessions; use contexts; handle signals and return actionable errors.
+
+## Config and verification
+
+- Versioned, typed JSON under `~/.config/opodmancode/` (`config.json`, `environments/*.json`, `state/`). Validate on load and before writes, handle version mismatches, preserve unknown fields, support provider/agent-specific sections. No plaintext secrets in config or logs.
+- Unit tests must run without Podman (config, env resolution, registries, compatibility, image validation, path canonicalization, mount authorization, network rule validation, CLI parsing). Keep Podman integration tests separate and gated; cover persistence across stop/start, reuse, mount rejection, unrelated-container safety, and real network restrictions.
+- Open decisions are in `SDD.md` §8 (network enforcement, container migration, supported images/default, in-sandbox auth, compatibility model). Do not silently pick one.
+- Build incrementally per `SDD.md` §9 and `specs/tasks.md`. Definition of done: all tasks checked, `go test ./...` once `go.mod` exists, gated Podman integration tests pass, and requirements, design, tasks, and code agree.
