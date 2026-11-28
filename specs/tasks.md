@@ -18,7 +18,7 @@ Rules: one task at a time, in dependency order; add unit tests when behavior is 
 - [x] T-01B Implement runtime detection module: probe Podman first, report Docker as unsupported, no fallback. Refs R-20. Depends on T-01. **Done:** U-11 passes with injected probes, without Podman or Docker.
 - [x] T-02 Implement versioned global config load/write/validate with unknown-field preservation. Refs R-06, R-14. **Done:** U-01 (round trip, version mismatch, unknown fields) and U-03 (active selection) pass.
 - [x] T-03 Define `Agent`, `SandboxProvider`, and supporting types in core packages. Refs R-01, R-07, R-09. **Done:** U-04 interface tests pass; core packages import no adapters.
-- [ ] T-04 Implement agent and sandbox registries with compatibility checks. Refs R-01, R-16. **Done:** U-04, U-05 pass.
+- [x] T-04 Implement agent and sandbox registries with compatibility checks. Refs R-01, R-16. **Done:** U-04 (registry resolution, duplicate/unsupported failures) and U-05 (adapter-declared compatibility) pass.
 - [ ] T-05 Implement first-run wizard and `init`, registering OpenCode/Podman only. Refs R-04, R-19. **Done:** U-06, U-10 pass; unsupported options are not shown.
 - [ ] T-06 Add base-image supported set with pinned tags/digests and documented default. Refs R-19. **Done:** ADR-0002 linked; U-06 passes.
 
