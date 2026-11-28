@@ -44,6 +44,10 @@ func (setupFakeProvider) Create(context.Context, sandbox.Config) (sandbox.Sandbo
 func (setupFakeProvider) Attach(context.Context, string) (sandbox.Sandbox, error) { return nil, nil }
 func (setupFakeProvider) Remove(context.Context, string) error                    { return nil }
 
+func (setupFakeProvider) EnsureVolume(context.Context, string, map[string]string) error { return nil }
+
+func (setupFakeProvider) RemoveVolume(context.Context, string) error { return nil }
+
 func setupTestFactories(t *testing.T, configPath string) appFactories {
 	t.Helper()
 

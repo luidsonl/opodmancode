@@ -110,6 +110,69 @@ func TestPodmanLifecycleIntegration(t *testing.T) {
 	}
 }
 
+func TestPodmanStateVolumeSurvivesRecreationIntegration(t *testing.T) {
+	requireIntegrationPodman(t)
+	image := os.Getenv("OPODMANCODE_TEST_IMAGE")
+	if image == "" {
+		image = integrationImage
+	}
+
+	ctx := context.Background()
+	name := fmt.Sprintf("opodmancode-volume-%d", time.Now().UnixNano())
+	volume := name + "-state"
+	labels := integrationLabels(name)
+	labels["state-volume"] = volume
+	config := sandbox.Config{
+		Name:        name,
+		Image:       image,
+		Labels:      labels,
+		StateVolume: volume,
+	}
+	adapter := New()
+
+	first, err := adapter.Create(ctx, config)
+	if err != nil {
+		t.Fatalf("create first container: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = adapter.RemoveVolume(ctx, volume)
+	})
+	if err := first.Start(ctx); err != nil {
+		t.Fatalf("start first container: %v", err)
+	}
+	var output bytes.Buffer
+	if err := first.Exec(ctx, []string{"sh", "-c", "echo persisted > /state/marker"}, sandbox.ExecOptions{
+		Stdout: &output,
+		Stderr: &output,
+	}); err != nil {
+		t.Fatalf("write state: %v, output=%q", err, output.String())
+	}
+	if err := adapter.Remove(ctx, first.ID()); err != nil {
+		t.Fatalf("remove first container: %v", err)
+	}
+
+	second, err := adapter.Create(ctx, config)
+	if err != nil {
+		t.Fatalf("create second container: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = adapter.Remove(ctx, second.ID())
+	})
+	if err := second.Start(ctx); err != nil {
+		t.Fatalf("start second container: %v", err)
+	}
+	output.Reset()
+	if err := second.Exec(ctx, []string{"cat", "/state/marker"}, sandbox.ExecOptions{
+		Stdout: &output,
+		Stderr: &output,
+	}); err != nil {
+		t.Fatalf("read state: %v, output=%q", err, output.String())
+	}
+	if !strings.Contains(output.String(), "persisted") {
+		t.Fatalf("state file = %q, want persisted", output.String())
+	}
+}
+
 func TestPodmanExecAndShellIntegration(t *testing.T) {
 	requireIntegrationPodman(t)
 	image := os.Getenv("OPODMANCODE_TEST_IMAGE")

@@ -52,9 +52,11 @@ func (f *fakeSandbox) Exec(context.Context, []string, sandbox.ExecOptions) error
 func (f *fakeSandbox) Shell(context.Context, sandbox.ShellOptions) error         { return nil }
 
 type fakeProvider struct {
-	sandboxes map[string]*fakeSandbox
-	creates   int
-	removes   []string
+	sandboxes      map[string]*fakeSandbox
+	volumes        map[string]map[string]string
+	creates        int
+	removes        []string
+	volumeRemovals []string
 }
 
 func (p *fakeProvider) Name() string { return "podman" }
@@ -92,6 +94,29 @@ func (p *fakeProvider) Remove(_ context.Context, id string) error {
 	}
 	delete(p.sandboxes, id)
 	p.removes = append(p.removes, id)
+	return nil
+}
+
+func (p *fakeProvider) EnsureVolume(_ context.Context, name string, labels map[string]string) error {
+	if p.volumes == nil {
+		p.volumes = make(map[string]map[string]string)
+	}
+	if existing, ok := p.volumes[name]; ok {
+		if existing["environment-id"] != labels["environment-id"] {
+			return fmt.Errorf("volume %s belongs to a different environment", name)
+		}
+		return nil
+	}
+	p.volumes[name] = map[string]string{"environment-id": labels["environment-id"]}
+	return nil
+}
+
+func (p *fakeProvider) RemoveVolume(_ context.Context, name string) error {
+	if _, ok := p.volumes[name]; !ok {
+		return nil
+	}
+	delete(p.volumes, name)
+	p.volumeRemovals = append(p.volumeRemovals, name)
 	return nil
 }
 
@@ -294,6 +319,59 @@ func TestStopStartRestartRemovePreservePersistentSandbox(t *testing.T) {
 	}
 	if _, err := manager.Get("work"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("get after remove = %v, want ErrNotFound", err)
+	}
+}
+
+func TestStateVolumeIsCreatedOnceAndRemovedOnlyWithEnvironment(t *testing.T) {
+	manager, provider := testManager(t)
+
+	cfg, err := manager.Create(context.Background(), "stateful", "opencode", "podman", image.Debian)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	volume := StateVolumeName(cfg.ID)
+	if _, ok := provider.volumes[volume]; !ok {
+		t.Fatalf("state volume %q was not created: %v", volume, provider.volumes)
+	}
+
+	if err := manager.Start(context.Background(), "stateful"); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if err := manager.Stop(context.Background(), "stateful"); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if len(provider.volumeRemovals) != 0 {
+		t.Fatalf("state volume removed during lifecycle: %v", provider.volumeRemovals)
+	}
+
+	if err := manager.Remove(context.Background(), "stateful"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if len(provider.volumeRemovals) != 1 || provider.volumeRemovals[0] != volume {
+		t.Fatalf("volume removals = %v, want [%s]", provider.volumeRemovals, volume)
+	}
+	if _, ok := provider.volumes[volume]; ok {
+		t.Fatal("state volume still exists after environment removal")
+	}
+}
+
+func TestEnsureRunningReusesExistingStateVolumeWhenContainerMissing(t *testing.T) {
+	manager, provider := testManager(t)
+	cfg, err := manager.Create(context.Background(), "recovered", "opencode", "podman", image.Debian)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	volume := StateVolumeName(cfg.ID)
+
+	delete(provider.sandboxes, cfg.Sandbox.ContainerName)
+	if _, _, err := manager.EnsureRunning(context.Background(), "recovered"); err != nil {
+		t.Fatalf("ensure running: %v", err)
+	}
+	if _, ok := provider.volumes[volume]; !ok {
+		t.Fatalf("state volume %q was lost", volume)
+	}
+	if provider.creates != 2 {
+		t.Fatalf("creates = %d, want 2", provider.creates)
 	}
 }
 

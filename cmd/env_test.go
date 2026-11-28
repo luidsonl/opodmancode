@@ -110,6 +110,12 @@ func (p *envFakeProvider) Remove(_ context.Context, id string) error {
 	return nil
 }
 
+func (p *envFakeProvider) EnsureVolume(context.Context, string, map[string]string) error {
+	return nil
+}
+
+func (p *envFakeProvider) RemoveVolume(context.Context, string) error { return nil }
+
 func envTestFactories(t *testing.T) (envFactories, *envFakeProvider) {
 	factories, provider, _ := envTestFactoriesWithAgent(t)
 	return factories, provider

@@ -50,6 +50,10 @@ func (fakeProvider) Attach(context.Context, string) (sandbox.Sandbox, error) { r
 
 func (fakeProvider) Remove(context.Context, string) error { return nil }
 
+func (fakeProvider) EnsureVolume(context.Context, string, map[string]string) error { return nil }
+
+func (fakeProvider) RemoveVolume(context.Context, string) error { return nil }
+
 func testRunner(t *testing.T, report runtime.Report) (*Runner, string) {
 	t.Helper()
 

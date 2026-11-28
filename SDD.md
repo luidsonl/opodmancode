@@ -212,12 +212,12 @@ Governs: Logical viewpoint. Addresses: DC-02, DC-03.
 | Type | Kind | Purpose | Invariants |
 | --- | --- | --- | --- |
 | `Agent` | Interface | Install/configure/version/launch the selected agent in a sandbox | No OpenCode specifics in core. |
-| `SandboxProvider` | Interface | Lifecycle, inspect, exec, shell, availability | No Podman specifics in core. |
+| `SandboxProvider` | Interface | Lifecycle, inspect, exec, shell, availability, owned state volumes | No Podman specifics in core. |
 | `Sandbox` | Interface | Handle passed to an agent; executes inside a sandbox | Provided by provider adapter. |
 | `Environment` | Entity | Binds id, name, agent, provider, image, mounts, rules, sandbox id, state | Not tied to language or project. |
 | `Mount` | Value | Canonical host path, container target, `ro`/`rw`, environment id | Authorization required; no symlink escape. |
 | `NetworkRule` | Value | name, host, port, protocol, environment id | Outbound only; not enforcement by itself. |
-| `SandboxConfig` | Value | Image, labels, mounts, network, TTY settings | Immutable parts require recreation consent. |
+| `SandboxConfig` | Value | Image, labels, state volume, mounts, network | Immutable parts require recreation consent. |
 | `AgentConfig` / `LaunchOptions` | Value | Agent version/config and launch arguments | Adapter-owned fields. |
 | `ExecOptions` / `ShellOptions` | Value | Working directory, env, TTY, stdio | Context-aware; no shell strings. |
 | `GlobalConfig` / `EnvironmentConfig` | Entities | Versioned persistent JSON | Validate on load and before write. |
@@ -228,15 +228,13 @@ Conceptual contracts:
 ```go
 type SandboxProvider interface {
     Name() string
+    Capabilities() Capabilities
     CheckAvailability(ctx context.Context) error
-    Create(ctx context.Context, config SandboxConfig) error
-    Start(ctx context.Context, id string) error
-    Stop(ctx context.Context, id string) error
-    Restart(ctx context.Context, id string) error
+    Create(ctx context.Context, config SandboxConfig) (Sandbox, error)
+    Attach(ctx context.Context, id string) (Sandbox, error)
     Remove(ctx context.Context, id string) error
-    Inspect(ctx context.Context, id string) (SandboxInfo, error)
-    Exec(ctx context.Context, id string, command []string, options ExecOptions) error
-    Shell(ctx context.Context, id string, options ShellOptions) error
+    EnsureVolume(ctx context.Context, name string, labels map[string]string) error
+    RemoveVolume(ctx context.Context, name string) error
 }
 
 type Agent interface {

@@ -19,7 +19,9 @@ type runnerCall struct {
 type fakeRunner struct {
 	calls          []runnerCall
 	inspectOutputs map[string]string
+	volumeOutputs  map[string]string
 	inspectErr     error
+	volumeErr      error
 	runErr         error
 }
 
@@ -40,6 +42,20 @@ func (f *fakeRunner) Output(_ context.Context, args ...string) ([]byte, error) {
 			return nil, errors.New("no such object")
 		}
 		return []byte(out), nil
+	}
+	if args[0] == "volume" && args[1] == "inspect" {
+		if f.volumeErr != nil {
+			return nil, f.volumeErr
+		}
+		name := args[len(args)-1]
+		out, ok := f.volumeOutputs[name]
+		if !ok {
+			return nil, errors.New("no such volume")
+		}
+		return []byte(out), nil
+	}
+	if args[0] == "volume" && args[1] == "create" {
+		return []byte(args[len(args)-1] + "\n"), nil
 	}
 	if args[0] == "create" {
 		return []byte("container-id\n"), nil
@@ -272,6 +288,158 @@ func TestExecAndShellForwardArgvAndStdio(t *testing.T) {
 	}
 	if call.opts.Stdout != &stdout || !call.opts.TTY {
 		t.Fatalf("shell stdio/TTY not forwarded: %+v", call.opts)
+	}
+}
+
+func volumeLabelOutput(labels map[string]string) string {
+	encoded, err := json.Marshal(labels)
+	if err != nil {
+		panic(err)
+	}
+	return string(encoded) + "\n"
+}
+
+func volumeLabels(name string) map[string]string {
+	labels := testLabels()
+	labels["state-volume"] = name
+	return labels
+}
+
+func TestEnsureVolumeCreatesOwnedNamedVolume(t *testing.T) {
+	name := "opodmancode-env-1-state"
+	labels := volumeLabels(name)
+	runner := &fakeRunner{}
+	a := testAdapter(runner)
+
+	if err := a.EnsureVolume(context.Background(), name, labels); err != nil {
+		t.Fatalf("ensure volume: %v", err)
+	}
+	if len(runner.calls) != 2 {
+		t.Fatalf("calls = %v, want inspect then create", runner.calls)
+	}
+	if got := strings.Join(runner.calls[0].args, " "); got != "volume inspect --format "+volumeInspectFormat+" "+name {
+		t.Fatalf("inspect call = %q", got)
+	}
+	joined := strings.Join(runner.calls[1].args, " ")
+	for _, want := range []string{
+		"volume create",
+		"--label app=opodmancode",
+		"--label managed-by=opodmancode",
+		"--label environment-id=env-1",
+		"--label state-volume=" + name,
+		name,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("create args %q do not contain %q", joined, want)
+		}
+	}
+
+	runner.calls = nil
+	runner.volumeOutputs = map[string]string{name: volumeLabelOutput(labels)}
+	if err := a.EnsureVolume(context.Background(), name, labels); err != nil {
+		t.Fatalf("re-ensure volume: %v", err)
+	}
+	for _, call := range runner.calls {
+		if call.args[1] == "create" {
+			t.Fatalf("existing volume was recreated: %v", call.args)
+		}
+	}
+}
+
+func TestEnsureVolumeRejectsForeignVolume(t *testing.T) {
+	name := "foreign-volume"
+	foreign := testLabels()
+	delete(foreign, "managed-by")
+	runner := &fakeRunner{
+		volumeOutputs: map[string]string{name: volumeLabelOutput(foreign)},
+	}
+	a := testAdapter(runner)
+
+	err := a.EnsureVolume(context.Background(), name, testLabels())
+	if err == nil || !strings.Contains(err.Error(), "not owned by opodmancode") {
+		t.Fatalf("foreign volume error = %v", err)
+	}
+	for _, call := range runner.calls {
+		if call.args[1] == "create" {
+			t.Fatalf("foreign volume was modified: %v", call.args)
+		}
+	}
+}
+
+func TestRemoveVolumeOnlyRemovesOwnedVolume(t *testing.T) {
+	name := "opodmancode-env-1-state"
+	runner := &fakeRunner{}
+	a := testAdapter(runner)
+
+	if err := a.RemoveVolume(context.Background(), name); err != nil {
+		t.Fatalf("missing volume should be a no-op: %v", err)
+	}
+	if got := strings.Join(runner.lastCall().args, " "); got != "volume inspect --format "+volumeInspectFormat+" "+name {
+		t.Fatalf("missing volume call = %q", got)
+	}
+
+	foreign := testLabels()
+	delete(foreign, "app")
+	runner.volumeOutputs = map[string]string{
+		name:  volumeLabelOutput(volumeLabels(name)),
+		"bad": volumeLabelOutput(foreign),
+	}
+	runner.calls = nil
+	if err := a.RemoveVolume(context.Background(), "bad"); err == nil || !strings.Contains(err.Error(), "not owned by opodmancode") {
+		t.Fatalf("foreign remove error = %v", err)
+	}
+	for _, call := range runner.calls {
+		if call.args[1] == "rm" {
+			t.Fatalf("foreign volume was removed: %v", call.args)
+		}
+	}
+
+	runner.calls = nil
+	if err := a.RemoveVolume(context.Background(), name); err != nil {
+		t.Fatalf("remove owned volume: %v", err)
+	}
+	if got := strings.Join(runner.lastCall().args, " "); got != "volume rm "+name {
+		t.Fatalf("remove call = %q", got)
+	}
+}
+
+func TestCreateAttachesStateVolumeAtStatePath(t *testing.T) {
+	name := "opodmancode-env-1-state"
+	runner := &fakeRunner{
+		inspectOutputs: map[string]string{
+			"container-id": inspectOutput("container-id", "opodmancode-development", "created", volumeLabels(name)),
+		},
+		volumeOutputs: map[string]string{name: volumeLabelOutput(volumeLabels(name))},
+	}
+	a := testAdapter(runner)
+
+	_, err := a.Create(context.Background(), sandbox.Config{
+		Name:        "opodmancode-development",
+		Image:       "debian:12-slim",
+		Labels:      volumeLabels(name),
+		StateVolume: name,
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	var createArgs []string
+	for _, call := range runner.calls {
+		if call.args[0] == "create" {
+			createArgs = call.args
+		}
+	}
+	if createArgs == nil {
+		t.Fatalf("no create call in %v", runner.calls)
+	}
+	joined := strings.Join(createArgs, " ")
+	if !strings.Contains(joined, "--volume "+name+":/state:rw") {
+		t.Fatalf("create args %q do not attach state volume at /state", joined)
+	}
+	for _, call := range runner.calls {
+		if call.args[0] == "volume" && call.args[1] == "create" {
+			t.Fatalf("existing state volume was recreated: %v", call.args)
+		}
 	}
 }
 

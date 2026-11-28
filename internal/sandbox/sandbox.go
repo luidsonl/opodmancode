@@ -104,7 +104,8 @@ func (c Capabilities) SupportsImage(image string) bool {
 	return contains(c.Images, image)
 }
 
-// SandboxProvider manages sandbox lifecycle without exposing provider details.
+// SandboxProvider manages sandbox and owned state volume lifecycle without
+// exposing provider details.
 type SandboxProvider interface {
 	Name() string
 	Capabilities() Capabilities
@@ -112,6 +113,8 @@ type SandboxProvider interface {
 	Create(ctx context.Context, config Config) (Sandbox, error)
 	Attach(ctx context.Context, id string) (Sandbox, error)
 	Remove(ctx context.Context, id string) error
+	EnsureVolume(ctx context.Context, name string, labels map[string]string) error
+	RemoveVolume(ctx context.Context, name string) error
 }
 
 func contains(values []string, want string) bool {

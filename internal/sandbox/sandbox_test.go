@@ -47,6 +47,10 @@ func (fakeProvider) Attach(_ context.Context, id string) (Sandbox, error) {
 
 func (fakeProvider) Remove(context.Context, string) error { return nil }
 
+func (fakeProvider) EnsureVolume(context.Context, string, map[string]string) error { return nil }
+
+func (fakeProvider) RemoveVolume(context.Context, string) error { return nil }
+
 var (
 	_ Sandbox         = (*fakeSandbox)(nil)
 	_ SandboxProvider = fakeProvider{}

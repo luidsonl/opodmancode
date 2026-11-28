@@ -55,18 +55,38 @@ func (m *Manager) Create(ctx context.Context, name, agentName, providerName, ima
 	if err := m.Store.EnsureUniqueID(cfg.ID, ""); err != nil {
 		return nil, err
 	}
+	if err := m.ensureStateVolume(ctx, p, cfg); err != nil {
+		return nil, err
+	}
 
 	target, err := p.Create(ctx, cfg.SandboxConfig())
 	if err != nil {
 		return nil, fmt.Errorf("create sandbox for %s: %w", name, err)
 	}
 	if err := m.Store.Save(cfg); err != nil {
+		var rollback []error
 		if removeErr := p.Remove(ctx, target.ID()); removeErr != nil {
-			return nil, fmt.Errorf("save environment %s: %v (rollback failed: %v)", name, err, removeErr)
+			rollback = append(rollback, fmt.Errorf("remove container: %w", removeErr))
+		}
+		if volumeErr := p.RemoveVolume(ctx, cfg.StateVolume); volumeErr != nil {
+			rollback = append(rollback, fmt.Errorf("remove state volume: %w", volumeErr))
+		}
+		if len(rollback) != 0 {
+			return nil, fmt.Errorf("save environment %s: %v (rollback failed: %v)", name, err, rollback)
 		}
 		return nil, fmt.Errorf("save environment %s: %w", name, err)
 	}
 	return cfg, nil
+}
+
+func (m *Manager) ensureStateVolume(ctx context.Context, provider sandbox.SandboxProvider, cfg *Config) error {
+	if cfg.StateVolume == "" {
+		return fmt.Errorf("environment %s has no state volume", cfg.Name)
+	}
+	if err := provider.EnsureVolume(ctx, cfg.StateVolume, cfg.Labels()); err != nil {
+		return fmt.Errorf("ensure state volume for %s: %w", cfg.Name, err)
+	}
+	return nil
 }
 
 // Get loads one environment config.
@@ -157,6 +177,9 @@ func (m *Manager) EnsureRunning(ctx context.Context, name string) (sandbox.Sandb
 
 	target, err := provider.Attach(ctx, cfg.Sandbox.ContainerName)
 	if errors.Is(err, sandbox.ErrNotFound) {
+		if err := m.ensureStateVolume(ctx, provider, cfg); err != nil {
+			return nil, nil, err
+		}
 		target, err = provider.Create(ctx, cfg.SandboxConfig())
 		if err != nil {
 			return nil, nil, fmt.Errorf("create sandbox for %s: %w", name, err)
@@ -246,6 +269,9 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 
 	target, err := provider.Attach(ctx, cfg.Sandbox.ContainerName)
 	if errors.Is(err, sandbox.ErrNotFound) {
+		if err := m.ensureStateVolume(ctx, provider, cfg); err != nil {
+			return err
+		}
 		target, err = provider.Create(ctx, cfg.SandboxConfig())
 		if err != nil {
 			return fmt.Errorf("create sandbox for %s: %w", name, err)
@@ -328,6 +354,9 @@ func (m *Manager) Remove(ctx context.Context, name string) error {
 		return fmt.Errorf("attach sandbox for %s: %w", name, err)
 	}
 
+	if err := provider.RemoveVolume(ctx, cfg.StateVolume); err != nil {
+		return fmt.Errorf("remove state volume for %s: %w", name, err)
+	}
 	if err := m.Store.Delete(name); err != nil {
 		return err
 	}

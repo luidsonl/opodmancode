@@ -15,7 +15,11 @@ import (
 	"opodmancode/internal/sandbox"
 )
 
-const inspectFormat = `{{.Id}}\t{{.Name}}\t{{.State.Status}}\t{{json .Config.Labels}}`
+const (
+	inspectFormat       = `{{.Id}}\t{{.Name}}\t{{.State.Status}}\t{{json .Config.Labels}}`
+	volumeInspectFormat = `{{json .Labels}}`
+	stateMountPath      = "/state"
+)
 
 // CommandRunner is the narrow CLI surface used by the adapter.
 type CommandRunner interface {
@@ -58,6 +62,11 @@ func (a Adapter) Create(ctx context.Context, config sandbox.Config) (sandbox.San
 	if err := requireOwnershipLabels(config.Labels); err != nil {
 		return nil, err
 	}
+	if config.StateVolume != "" {
+		if err := a.EnsureVolume(ctx, config.StateVolume, config.Labels); err != nil {
+			return nil, fmt.Errorf("ensure state volume %s: %w", config.StateVolume, err)
+		}
+	}
 
 	args := []string{"create", "--name", config.Name}
 	for _, key := range sortedKeys(config.Labels) {
@@ -68,6 +77,9 @@ func (a Adapter) Create(ctx context.Context, config sandbox.Config) (sandbox.San
 			mount.Mode = sandboxMountReadWrite
 		}
 		args = append(args, "--volume", mount.Host+":"+mount.Target+":"+mount.Mode)
+	}
+	if config.StateVolume != "" {
+		args = append(args, "--volume", config.StateVolume+":"+stateMountPath+":"+sandboxMountReadWrite)
 	}
 	// Network rules remain per-environment policy records. Podman -p is
 	// inbound publishing and is deliberately not used as outbound control.
@@ -110,6 +122,80 @@ func (a Adapter) Remove(ctx context.Context, id string) error {
 		return fmt.Errorf("remove sandbox %s: %w", id, err)
 	}
 	return nil
+}
+
+// EnsureVolume creates an owned named volume when absent and refuses to adopt
+// an unlabelled or foreign volume.
+func (a Adapter) EnsureVolume(ctx context.Context, name string, labels map[string]string) error {
+	if name == "" {
+		return errors.New("state volume name is required")
+	}
+	if err := requireOwnershipLabels(labels); err != nil {
+		return err
+	}
+	if got := labels["state-volume"]; got != "" && got != name {
+		return fmt.Errorf("state volume label %q does not match volume %q", got, name)
+	}
+
+	existing, err := a.inspectVolume(ctx, name)
+	if err == nil {
+		if err := requireOwnershipLabels(existing); err != nil {
+			return fmt.Errorf("volume %s is not owned by opodmancode: %w", name, err)
+		}
+		if existing["environment-id"] != labels["environment-id"] {
+			return fmt.Errorf("volume %s belongs to a different environment", name)
+		}
+		return nil
+	}
+	if !errors.Is(err, sandbox.ErrNotFound) {
+		return err
+	}
+
+	args := []string{"volume", "create"}
+	for _, key := range sortedKeys(labels) {
+		args = append(args, "--label", key+"="+labels[key])
+	}
+	args = append(args, name)
+	if _, err := a.runner.Output(ctx, args...); err != nil {
+		return fmt.Errorf("create volume %s: %w", name, err)
+	}
+	return nil
+}
+
+// RemoveVolume deletes only an owned named volume. An absent volume is a no-op.
+func (a Adapter) RemoveVolume(ctx context.Context, name string) error {
+	if name == "" {
+		return errors.New("state volume name is required")
+	}
+	labels, err := a.inspectVolume(ctx, name)
+	if errors.Is(err, sandbox.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := requireOwnershipLabels(labels); err != nil {
+		return fmt.Errorf("volume %s is not owned by opodmancode: %w", name, err)
+	}
+	if _, err := a.runner.Output(ctx, "volume", "rm", name); err != nil {
+		return fmt.Errorf("remove volume %s: %w", name, err)
+	}
+	return nil
+}
+
+func (a Adapter) inspectVolume(ctx context.Context, name string) (map[string]string, error) {
+	out, err := a.runner.Output(ctx, "volume", "inspect", "--format", volumeInspectFormat, name)
+	if err != nil {
+		if isPodmanNotFound(err) {
+			return nil, fmt.Errorf("%w: volume %s", sandbox.ErrNotFound, name)
+		}
+		return nil, fmt.Errorf("inspect volume %s: %w", name, err)
+	}
+	var labels map[string]string
+	if err := json.Unmarshal([]byte(strings.TrimSpace(string(out))), &labels); err != nil {
+		return nil, fmt.Errorf("parse labels for volume %s: %w", name, err)
+	}
+	return labels, nil
 }
 
 const sandboxMountReadWrite = "rw"
@@ -277,6 +363,7 @@ func isPodmanNotFound(err error) bool {
 	for _, needle := range []string{
 		"no such object",
 		"no such container",
+		"no such volume",
 		"no container with name or id",
 	} {
 		if strings.Contains(message, needle) {

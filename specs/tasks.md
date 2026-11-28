@@ -33,7 +33,7 @@ Rules: one task at a time, in dependency order; add unit tests when behavior is 
 - [x] T-09 Implement Podman availability/runtime checks and argv-based process execution with context and signal handling. Refs R-08, R-15. **Done:** U-11 covers availability; executor tests prove argv-only execution, context cancellation, and signal forwarding; no `sh -c` in product code.
 - [x] T-10 Implement labelled container creation, inspect, start, stop, restart, remove, exec, shell, and reuse. Refs R-02, R-08, R-10. **Done:** unit tests cover argv/labels/ownership; gated I-01…I-05 and I-11 Podman integration tests pass locally.
 - [x] T-11 Implement terminal/TTY forwarding and actionable provider errors. Refs R-15, R-17. **Done:** I-04, I-05 pass with gated Podman exec; unit tests cover auto/forced TTY, stdio forwarding, and provider-error context; §4.8 failure paths updated.
-- [ ] T-10A Implement labelled state volume lifecycle and attach it at sandbox creation. Refs R-02, R-08, R-11. Depends on T-07A. **Done:** U-12 passes: argv-only volume create/inspect/remove, ownership labels enforced, foreign volumes rejected, state mount present in `SandboxConfig`; gated I-13 proves persistence.
+- [x] T-10A Implement labelled state volume lifecycle and attach it at sandbox creation. Refs R-02, R-08, R-11. Depends on T-07A. **Done:** U-12 passes in `internal/sandbox/podman/lifecycle_test.go` and `internal/environment/manager_test.go`: argv-only volume create/inspect/remove, ownership labels enforced, foreign volumes rejected, state mount present in `SandboxConfig`; gated I-13 proves persistence across container recreation.
 
 ## Phase 4 — OpenCode integration (depends on Phase 3; Q-04 resolved in ADR-0003)
 
