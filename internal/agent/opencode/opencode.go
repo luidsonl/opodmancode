@@ -109,6 +109,16 @@ func (a Adapter) Launch(ctx context.Context, target sandbox.Sandbox, options age
 	})
 }
 
+// AuthInstructions returns guidance for the deliberate in-sandbox login flow.
+// It never includes host credential paths or secret values.
+func (Adapter) AuthInstructions() []string {
+	return []string{
+		"OpenCode credentials stay inside this sandbox.",
+		"Run: " + binaryPath + " auth login",
+		"Opodman Code does not copy, mount, prompt for, or store host credentials.",
+	}
+}
+
 // Version verifies the in-sandbox binary and returns its reported version.
 func (a Adapter) Version(ctx context.Context, target sandbox.Sandbox) (string, error) {
 	var stdout, stderr bytes.Buffer
@@ -158,4 +168,7 @@ func run(ctx context.Context, target sandbox.Sandbox, command []string) error {
 	return nil
 }
 
-var _ agent.Agent = Adapter{}
+var (
+	_ agent.Agent     = Adapter{}
+	_ agent.AuthGuide = Adapter{}
+)

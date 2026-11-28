@@ -172,6 +172,21 @@ func TestConfigureAndVersion(t *testing.T) {
 	}
 }
 
+func TestAuthInstructionsStayInsideSandbox(t *testing.T) {
+	lines := New().AuthInstructions()
+	joined := strings.Join(lines, "\n")
+	for _, want := range []string{binaryPath + " auth login", "credentials stay inside this sandbox"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("instructions %q do not contain %q", joined, want)
+		}
+	}
+	for _, forbidden := range []string{"/home/", ".ssh", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"} {
+		if strings.Contains(joined, forbidden) {
+			t.Fatalf("instructions contain host credential reference %q: %s", forbidden, joined)
+		}
+	}
+}
+
 func TestLaunchForwardsArgvAndStdio(t *testing.T) {
 	target := sandboxWithImage(imagepkg.Debian)
 	stdin := strings.NewReader("input")

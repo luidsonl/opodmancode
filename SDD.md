@@ -351,6 +351,7 @@ opodmancode init
 opodmancode . | /path/to/project | --env development .
 opodmancode shell [development]
 opodmancode exec development -- node --version
+opodmancode auth [development]
 opodmancode version
 
 opodmancode env ls | create NAME | start NAME | stop NAME | restart NAME \
@@ -378,6 +379,7 @@ Governs: Interaction viewpoint. Addresses: DC-05.
 | Launch agent | `opodmancode .` / path / `--env` | Unauthorized cwd → explain + `volumes add`; no auto-mount. |
 | Open shell / exec | `shell`, `exec` | Missing or stopped container → create/start per §4.9, or clear error; provider stderr is wrapped with environment and provider names. |
 | Select environment | `env use NAME` | Missing env → clear error; no sandbox state change. |
+| Authenticate agent | `auth [NAME]` | Missing env → clear error; guidance is adapter-owned and no host credential is copied, mounted, or injected (ADR-0003). |
 | Authorize mount | `volumes add` | Symlink/traversal/overlap/destination conflict → reject. |
 | Authorize destination | `ports add` | Invalid rule or unsupported combination → reject. |
 | First-run setup | first invocation / `init` | Missing Podman → installation guidance; no host install. |

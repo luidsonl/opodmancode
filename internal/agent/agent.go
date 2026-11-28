@@ -42,6 +42,13 @@ func (c Capabilities) SupportsImage(image string) bool {
 	return contains(c.Images, image)
 }
 
+// AuthGuide is an optional capability for agents that support deliberate
+// in-sandbox authentication. It lets the CLI print adapter-owned guidance
+// without learning agent-specific commands or credential locations.
+type AuthGuide interface {
+	AuthInstructions() []string
+}
+
 // Agent installs, configures, and launches an agent inside a sandbox.
 type Agent interface {
 	Name() string

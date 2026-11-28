@@ -111,6 +111,10 @@ func (*fakeAgent) Capabilities() agent.Capabilities {
 
 func (*fakeAgent) CheckAvailability(context.Context) error { return nil }
 
+func (*fakeAgent) AuthInstructions() []string {
+	return []string{"fake auth instructions"}
+}
+
 func (f *fakeAgent) Install(context.Context, sandbox.Sandbox) error {
 	f.installs++
 	f.versionOK = true
@@ -290,6 +294,25 @@ func TestStopStartRestartRemovePreservePersistentSandbox(t *testing.T) {
 	}
 	if _, err := manager.Get("work"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("get after remove = %v, want ErrNotFound", err)
+	}
+}
+
+func TestAuthInstructionsDoNotTouchSandbox(t *testing.T) {
+	manager, provider, _ := testManagerWithAgent(t)
+	if _, err := manager.Create(context.Background(), "development", "opencode", "podman", image.Debian); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	status := provider.sandboxes[ContainerName("development")].status
+
+	lines, err := manager.AuthInstructions("development")
+	if err != nil {
+		t.Fatalf("auth instructions: %v", err)
+	}
+	if len(lines) == 0 || lines[0] != "fake auth instructions" {
+		t.Fatalf("instructions = %v", lines)
+	}
+	if provider.sandboxes[ContainerName("development")].status != status {
+		t.Fatal("auth instructions changed sandbox state")
 	}
 }
 

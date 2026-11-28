@@ -196,6 +196,24 @@ func ensureAgentReady(ctx context.Context, a agent.Agent, cfg *Config, target sa
 	return nil
 }
 
+// AuthInstructions returns adapter-owned guidance for in-sandbox login. It
+// resolves the environment's agent without creating or starting a sandbox.
+func (m *Manager) AuthInstructions(name string) ([]string, error) {
+	cfg, err := m.Store.Load(name)
+	if err != nil {
+		return nil, err
+	}
+	a, err := m.Agents.Resolve(cfg.Agent.Type)
+	if err != nil {
+		return nil, fmt.Errorf("resolve agent %s: %w", cfg.Agent.Type, err)
+	}
+	guide, ok := a.(agent.AuthGuide)
+	if !ok {
+		return nil, fmt.Errorf("agent %s does not provide in-sandbox authentication guidance", cfg.Agent.Type)
+	}
+	return guide.AuthInstructions(), nil
+}
+
 // Launch resolves an environment to a running sandbox and launches its agent.
 func (m *Manager) Launch(ctx context.Context, name string, options agent.LaunchOptions) error {
 	target, cfg, err := m.EnsureRunning(ctx, name)

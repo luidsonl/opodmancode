@@ -36,7 +36,7 @@ Rules: one task at a time, in dependency order; add unit tests when behavior is 
 ## Phase 4 — OpenCode integration (depends on Phase 3; Q-04 resolved in ADR-0003)
 
 - [x] T-12 Implement in-sandbox OpenCode install, verification, configure, version, and launch. Refs R-09. **Done:** I-06 passes with a real persistent container; unit tests cover Debian/Alpine install steps, skip-if-present, configure, version, argv/stdio launch, manager ensure/launch, and CLI launch forms.
-- [ ] T-13 Implement deliberate in-environment auth guidance/mechanism. Refs R-09. **Done:** Q-04 ADR linked; no host credential copy.
+- [x] T-13 Implement deliberate in-environment auth guidance/mechanism. Refs R-09. **Done:** ADR-0003 linked; `auth` prints adapter-owned instructions and opens an interactive shell; unit tests prove no credential injection and no host credential paths.
 
 ## Phase 5 — Filesystem authorization (depends on Phase 3; T-00 for Q-02)
 

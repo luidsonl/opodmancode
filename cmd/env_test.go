@@ -26,7 +26,14 @@ func (*envFakeAgent) Capabilities() agent.Capabilities {
 	return agent.Capabilities{Providers: []string{"podman"}, Images: image.Supported()}
 }
 
-func (*envFakeAgent) CheckAvailability(context.Context) error                        { return nil }
+func (*envFakeAgent) CheckAvailability(context.Context) error { return nil }
+
+func (*envFakeAgent) AuthInstructions() []string {
+	return []string{
+		"fake auth instructions",
+		"fake-agent auth login",
+	}
+}
 func (*envFakeAgent) Install(context.Context, sandbox.Sandbox) error                 { return nil }
 func (*envFakeAgent) Configure(context.Context, sandbox.Sandbox, agent.Config) error { return nil }
 func (f *envFakeAgent) Launch(_ context.Context, _ sandbox.Sandbox, options agent.LaunchOptions) error {
@@ -157,6 +164,7 @@ func executeExecution(t *testing.T, factories envFactories, input io.Reader, arg
 	addEnvCommands(root, factories)
 	addExecutionCommands(root, factories)
 	addLaunchCommand(root, factories)
+	addAuthCommand(root, factories)
 	var out bytes.Buffer
 	root.SetArgs(args)
 	root.SetIn(input)
