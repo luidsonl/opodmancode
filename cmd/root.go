@@ -4,11 +4,19 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+
+	"opodmancode/internal/runtime"
 )
+
+var setupRuntimeDetect = runtime.Detect
 
 // NewRootCmd builds the CLI command tree without executing it, so argument
 // parsing can be tested without starting a sandbox.
 func NewRootCmd(version string) *cobra.Command {
+	return newRootCmd(version, newAppFactories())
+}
+
+func newRootCmd(version string, factories appFactories) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "opodmancode",
 		Short:         "Manage persistent isolated development environments for AI coding agents",
@@ -28,6 +36,8 @@ func NewRootCmd(version string) *cobra.Command {
 			return err
 		},
 	})
+
+	addSetupCommands(root, factories)
 
 	return root
 }
