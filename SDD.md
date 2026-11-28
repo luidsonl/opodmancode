@@ -375,7 +375,7 @@ Governs: Interaction viewpoint. Addresses: DC-05.
 | Scenario | Trigger | Failure path |
 | --- | --- | --- |
 | Launch agent | `opodmancode .` / path / `--env` | Unauthorized cwd → explain + `volumes add`; no auto-mount. |
-| Open shell / exec | `shell`, `exec` | Missing or stopped container → create/start per §4.9, or clear error. |
+| Open shell / exec | `shell`, `exec` | Missing or stopped container → create/start per §4.9, or clear error; provider stderr is wrapped with environment and provider names. |
 | Select environment | `env use NAME` | Missing env → clear error; no sandbox state change. |
 | Authorize mount | `volumes add` | Symlink/traversal/overlap/destination conflict → reject. |
 | Authorize destination | `ports add` | Invalid rule or unsupported combination → reject. |

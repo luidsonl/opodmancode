@@ -136,6 +136,47 @@ func (m *Manager) Inspect(ctx context.Context, name string) (View, error) {
 	return view, nil
 }
 
+// EnsureRunning resolves an environment to a running managed sandbox without
+// creating a disposable container. It is the shared path used by exec, shell,
+// and agent launches.
+func (m *Manager) EnsureRunning(ctx context.Context, name string) (sandbox.Sandbox, *Config, error) {
+	cfg, err := m.Store.Load(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	a, provider, err := m.resolveAdapters(cfg.Agent.Type, cfg.Sandbox.Provider)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := app.CheckCompatibility(a, provider, cfg.Sandbox.Image); err != nil {
+		return nil, nil, err
+	}
+	if err := provider.CheckAvailability(ctx); err != nil {
+		return nil, nil, fmt.Errorf("check %s availability: %w", provider.Name(), err)
+	}
+
+	target, err := provider.Attach(ctx, cfg.Sandbox.ContainerName)
+	if errors.Is(err, sandbox.ErrNotFound) {
+		target, err = provider.Create(ctx, cfg.SandboxConfig())
+		if err != nil {
+			return nil, nil, fmt.Errorf("create sandbox for %s: %w", name, err)
+		}
+	} else if err != nil {
+		return nil, nil, fmt.Errorf("attach sandbox for %s: %w", name, err)
+	}
+
+	info, err := target.Inspect(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("inspect sandbox for %s: %w", name, err)
+	}
+	if info.Status != sandbox.StatusRunning {
+		if err := target.Start(ctx); err != nil {
+			return nil, nil, fmt.Errorf("start sandbox for %s: %w", name, err)
+		}
+	}
+	return target, cfg, nil
+}
+
 // Start creates the sandbox if absent and starts it when stopped.
 func (m *Manager) Start(ctx context.Context, name string) error {
 	cfg, err := m.Store.Load(name)

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -106,6 +107,56 @@ func TestPodmanLifecycleIntegration(t *testing.T) {
 	}
 	if _, err := adapter.Attach(ctx, target.ID()); !errors.Is(err, sandbox.ErrNotFound) {
 		t.Fatalf("attach after remove = %v, want ErrNotFound", err)
+	}
+}
+
+func TestPodmanExecAndShellIntegration(t *testing.T) {
+	requireIntegrationPodman(t)
+	image := os.Getenv("OPODMANCODE_TEST_IMAGE")
+	if image == "" {
+		image = integrationImage
+	}
+
+	ctx := context.Background()
+	name := fmt.Sprintf("opodmancode-io-%d", time.Now().UnixNano())
+	adapter := New()
+
+	target, err := adapter.Create(ctx, sandbox.Config{
+		Name:   name,
+		Image:  image,
+		Labels: integrationLabels(name),
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = adapter.Remove(ctx, target.ID())
+	})
+	if err := target.Start(ctx); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+
+	var execOut bytes.Buffer
+	if err := target.Exec(ctx, []string{"echo", "exec-ok"}, sandbox.ExecOptions{
+		Stdout: &execOut,
+		Stderr: &execOut,
+	}); err != nil {
+		t.Fatalf("exec: %v", err)
+	}
+	if !strings.Contains(execOut.String(), "exec-ok") {
+		t.Fatalf("exec output = %q", execOut.String())
+	}
+
+	var shellOut bytes.Buffer
+	if err := target.Shell(ctx, sandbox.ShellOptions{
+		Stdin:  strings.NewReader("echo shell-ok\nexit\n"),
+		Stdout: &shellOut,
+		Stderr: &shellOut,
+	}); err != nil {
+		t.Fatalf("shell: %v", err)
+	}
+	if !strings.Contains(shellOut.String(), "shell-ok") {
+		t.Fatalf("shell output = %q", shellOut.String())
 	}
 }
 

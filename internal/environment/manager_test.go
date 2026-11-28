@@ -261,6 +261,37 @@ func TestStopStartRestartRemovePreservePersistentSandbox(t *testing.T) {
 	}
 }
 
+func TestEnsureRunningReusesSandboxAndCreatesWhenAbsent(t *testing.T) {
+	manager, provider := testManager(t)
+
+	cfg, err := manager.Create(context.Background(), "reuse", "opencode", "podman", image.Debian)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	target, loaded, err := manager.EnsureRunning(context.Background(), "reuse")
+	if err != nil {
+		t.Fatalf("ensure running: %v", err)
+	}
+	if loaded.ID != cfg.ID || target.ID() != cfg.Sandbox.ContainerName {
+		t.Fatalf("loaded = %+v, target = %s", loaded, target.ID())
+	}
+	if provider.creates != 1 {
+		t.Fatalf("creates = %d, want 1", provider.creates)
+	}
+
+	delete(provider.sandboxes, cfg.Sandbox.ContainerName)
+	target, _, err = manager.EnsureRunning(context.Background(), "reuse")
+	if err != nil {
+		t.Fatalf("ensure running after loss: %v", err)
+	}
+	if target.ID() != cfg.Sandbox.ContainerName || provider.creates != 2 {
+		t.Fatalf("recreated target = %s, creates = %d", target.ID(), provider.creates)
+	}
+	if target.(*fakeSandbox).status != sandbox.StatusRunning {
+		t.Fatalf("status after ensure = %s, want running", target.(*fakeSandbox).status)
+	}
+}
+
 func TestStartCreatesMissingSandboxFromExistingConfig(t *testing.T) {
 	manager, provider := testManager(t)
 

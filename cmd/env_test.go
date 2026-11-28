@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -30,8 +31,12 @@ func (envFakeAgent) Launch(context.Context, sandbox.Sandbox, agent.LaunchOptions
 func (envFakeAgent) Version(context.Context, sandbox.Sandbox) (string, error)           { return "v-test", nil }
 
 type envFakeSandbox struct {
-	id     string
-	status sandbox.Status
+	id           string
+	status       sandbox.Status
+	execErr      error
+	commands     [][]string
+	execOptions  []sandbox.ExecOptions
+	shellOptions []sandbox.ShellOptions
 }
 
 func (f *envFakeSandbox) ID() string { return f.id }
@@ -51,11 +56,20 @@ func (f *envFakeSandbox) Restart(context.Context) error {
 	f.status = sandbox.StatusRunning
 	return nil
 }
-func (f *envFakeSandbox) Exec(context.Context, []string, sandbox.ExecOptions) error { return nil }
-func (f *envFakeSandbox) Shell(context.Context, sandbox.ShellOptions) error         { return nil }
+func (f *envFakeSandbox) Exec(_ context.Context, command []string, options sandbox.ExecOptions) error {
+	f.commands = append(f.commands, command)
+	f.execOptions = append(f.execOptions, options)
+	return f.execErr
+}
+
+func (f *envFakeSandbox) Shell(_ context.Context, options sandbox.ShellOptions) error {
+	f.shellOptions = append(f.shellOptions, options)
+	return f.execErr
+}
 
 type envFakeProvider struct {
 	sandboxes map[string]*envFakeSandbox
+	execErr   error
 }
 
 func (p *envFakeProvider) Name() string { return "podman" }
@@ -65,7 +79,7 @@ func (p *envFakeProvider) Capabilities() sandbox.Capabilities {
 }
 func (p *envFakeProvider) CheckAvailability(context.Context) error { return nil }
 func (p *envFakeProvider) Create(_ context.Context, config sandbox.Config) (sandbox.Sandbox, error) {
-	target := &envFakeSandbox{id: config.Name, status: sandbox.StatusStopped}
+	target := &envFakeSandbox{id: config.Name, status: sandbox.StatusStopped, execErr: p.execErr}
 	p.sandboxes[config.Name] = target
 	return target, nil
 }
@@ -119,6 +133,21 @@ func executeEnv(t *testing.T, factories envFactories, args ...string) (string, e
 	addEnvCommands(root, factories)
 	var out bytes.Buffer
 	root.SetArgs(args)
+	root.SetOut(&out)
+	root.SetErr(&out)
+	err := root.Execute()
+	return out.String(), err
+}
+
+func executeExecution(t *testing.T, factories envFactories, input io.Reader, args ...string) (string, error) {
+	t.Helper()
+
+	root := newRootCmd("v-test", newAppFactories())
+	addEnvCommands(root, factories)
+	addExecutionCommands(root, factories)
+	var out bytes.Buffer
+	root.SetArgs(args)
+	root.SetIn(input)
 	root.SetOut(&out)
 	root.SetErr(&out)
 	err := root.Execute()
