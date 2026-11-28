@@ -18,8 +18,12 @@ import (
 	"opodmancode/internal/sandbox"
 )
 
-// Version is the only environment config schema version supported by v1.
-const Version = 1
+// Version is the environment config schema version written by v1. Version 1
+// configs are migrated on load; other versions are rejected.
+const Version = 2
+
+// legacyVersion is the schema version written before state volumes existed.
+const legacyVersion = 1
 
 const (
 	MountModeReadWrite = "rw"
@@ -56,13 +60,14 @@ type NetworkConfig struct {
 
 // Config is a versioned per-environment configuration file.
 type Config struct {
-	Version int             `json:"version"`
-	ID      string          `json:"id"`
-	Name    string          `json:"name"`
-	Agent   AgentConfig     `json:"agent"`
-	Sandbox SandboxConfig   `json:"sandbox"`
-	Mounts  []sandbox.Mount `json:"mounts,omitempty"`
-	Network NetworkConfig   `json:"network"`
+	Version     int             `json:"version"`
+	ID          string          `json:"id"`
+	Name        string          `json:"name"`
+	Agent       AgentConfig     `json:"agent"`
+	Sandbox     SandboxConfig   `json:"sandbox"`
+	StateVolume string          `json:"state_volume"`
+	Mounts      []sandbox.Mount `json:"mounts,omitempty"`
+	Network     NetworkConfig   `json:"network"`
 
 	unknown map[string]json.RawMessage
 }
@@ -78,10 +83,11 @@ func New(name, agentName, providerName, imageName string) (*Config, error) {
 	}
 
 	cfg := &Config{
-		Version: Version,
-		ID:      id,
-		Name:    name,
-		Agent:   AgentConfig{Type: agentName, Version: "latest"},
+		Version:     Version,
+		ID:          id,
+		Name:        name,
+		Agent:       AgentConfig{Type: agentName, Version: "latest"},
+		StateVolume: StateVolumeName(id),
 		Sandbox: SandboxConfig{
 			Provider:      providerName,
 			Image:         imageName,
@@ -100,6 +106,11 @@ func ContainerName(name string) string {
 	return "opodmancode-" + name
 }
 
+// StateVolumeName returns the deterministic owned volume name for an env id.
+func StateVolumeName(id string) string {
+	return "opodmancode-" + id + "-state"
+}
+
 // Labels are the positive ownership markers applied at creation and checked
 // before later lifecycle actions.
 func (c Config) Labels() map[string]string {
@@ -110,6 +121,7 @@ func (c Config) Labels() map[string]string {
 		"environment-name": c.Name,
 		"version":          fmt.Sprintf("%d", c.Version),
 		"image":            c.Sandbox.Image,
+		"state-volume":     c.StateVolume,
 	}
 }
 
@@ -119,6 +131,7 @@ func (c Config) SandboxConfig() sandbox.Config {
 		Name:         c.Sandbox.ContainerName,
 		Image:        c.Sandbox.Image,
 		Labels:       c.Labels(),
+		StateVolume:  c.StateVolume,
 		Mounts:       append([]sandbox.Mount(nil), c.Mounts...),
 		NetworkRules: append([]sandbox.NetworkRule(nil), c.Network.Services...),
 	}
@@ -134,6 +147,12 @@ func (c Config) Validate() error {
 	}
 	if err := config.ValidateName("id", c.ID); err != nil {
 		return err
+	}
+	if err := config.ValidateName("state_volume", c.StateVolume); err != nil {
+		return err
+	}
+	if want := StateVolumeName(c.ID); c.StateVolume != want {
+		return fmt.Errorf("state volume %q does not match environment id (want %s)", c.StateVolume, want)
 	}
 	if err := config.ValidateName("agent.type", c.Agent.Type); err != nil {
 		return err
@@ -202,10 +221,18 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 	}
 
 	*c = Config(decoded)
+	// Version 1 configs predate state volumes. Migrate them deterministically
+	// from the stable id; no other schema version is accepted.
+	if c.Version == legacyVersion {
+		c.Version = Version
+		if c.StateVolume == "" {
+			c.StateVolume = StateVolumeName(c.ID)
+		}
+	}
 	c.unknown = make(map[string]json.RawMessage)
 	known := map[string]bool{
 		"version": true, "id": true, "name": true, "agent": true,
-		"sandbox": true, "mounts": true, "network": true,
+		"sandbox": true, "state_volume": true, "mounts": true, "network": true,
 	}
 	for key, value := range raw {
 		if !known[key] {

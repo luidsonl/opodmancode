@@ -43,6 +43,7 @@ type Config struct {
 	Name         string
 	Image        string
 	Labels       map[string]string
+	StateVolume  string
 	Mounts       []Mount
 	NetworkRules []NetworkRule
 }

@@ -26,7 +26,7 @@ Rules: one task at a time, in dependency order; add unit tests when behavior is 
 
 - [x] T-07 Implement environment model, per-environment JSON config, and lifecycle commands (`create`, `ls`, `inspect`, `start`, `stop`, `restart`, `rm`). Refs R-02, R-05. **Done:** U-02 passes: stable ids, per-env persistence, reuse without recreation, supported-only choices, consent-gated removal.
 - [x] T-08 Implement active environment selection, `--env` override, and list marker. Refs R-06. **Done:** U-03 passes: `env use` has no sandbox side effects, `--env` is one-command only, stale/missing active states error, active removal requires replacement or clear.
-- [ ] T-07A Add per-environment state volume to config schema with validation and v1→v2 migration. Refs R-02, R-11, R-14. Depends on T-07; Q-02 answered in ADR-0004. **Done:** U-12 passes: deterministic volume name/ownership validation, unknown fields preserved, v1 configs migrate without loss.
+- [x] T-07A Add per-environment state volume to config schema with validation and v1→v2 migration. Refs R-02, R-11, R-14. Depends on T-07; Q-02 answered in ADR-0004. **Done:** U-12 passes in `internal/environment/config_test.go`: deterministic volume name/ownership validation, unknown fields preserved, v1 configs migrate without loss.
 
 ## Phase 3 — Podman integration (depends on Phase 2; T-00 for Q-02)
 
