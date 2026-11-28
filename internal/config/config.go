@@ -36,13 +36,22 @@ func New() *Config {
 	return &Config{Version: Version}
 }
 
-// DefaultPath returns ~/.config/opodmancode/config.json.
-func DefaultPath() (string, error) {
+// DefaultDir returns ~/.config/opodmancode.
+func DefaultDir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("resolve home directory: %w", err)
 	}
-	return filepath.Join(home, ".config", "opodmancode", "config.json"), nil
+	return filepath.Join(home, ".config", "opodmancode"), nil
+}
+
+// DefaultPath returns ~/.config/opodmancode/config.json.
+func DefaultPath() (string, error) {
+	dir, err := DefaultDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "config.json"), nil
 }
 
 // Load reads and validates a global config file.
@@ -202,6 +211,11 @@ func (c Config) MarshalJSON() ([]byte, error) {
 	}
 
 	return json.Marshal(fields)
+}
+
+// ValidateName checks that a value is a safe, simple identifier.
+func ValidateName(field, value string) error {
+	return validateName(field, value)
 }
 
 func validateName(field, value string) error {

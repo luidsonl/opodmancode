@@ -13,7 +13,9 @@ var setupRuntimeDetect = runtime.Detect
 // NewRootCmd builds the CLI command tree without executing it, so argument
 // parsing can be tested without starting a sandbox.
 func NewRootCmd(version string) *cobra.Command {
-	return newRootCmd(version, newAppFactories())
+	root := newRootCmd(version, newAppFactories())
+	addEnvCommands(root, newEnvFactories())
+	return root
 }
 
 func newRootCmd(version string, factories appFactories) *cobra.Command {

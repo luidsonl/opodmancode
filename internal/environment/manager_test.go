@@ -1,0 +1,361 @@
+package environment
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"opodmancode/internal/agent"
+	"opodmancode/internal/image"
+	"opodmancode/internal/registry"
+	"opodmancode/internal/sandbox"
+)
+
+type fakeSandbox struct {
+	id     string
+	config sandbox.Config
+	status sandbox.Status
+	starts int
+	stops  int
+	rests  int
+}
+
+func (f *fakeSandbox) ID() string { return f.id }
+
+func (f *fakeSandbox) Inspect(context.Context) (sandbox.Info, error) {
+	return sandbox.Info{ID: f.id, Name: f.config.Name, Status: f.status, Labels: f.config.Labels}, nil
+}
+
+func (f *fakeSandbox) Start(context.Context) error {
+	f.starts++
+	f.status = sandbox.StatusRunning
+	return nil
+}
+
+func (f *fakeSandbox) Stop(context.Context) error {
+	f.stops++
+	f.status = sandbox.StatusStopped
+	return nil
+}
+
+func (f *fakeSandbox) Restart(context.Context) error {
+	f.rests++
+	f.status = sandbox.StatusRunning
+	return nil
+}
+
+func (f *fakeSandbox) Exec(context.Context, []string, sandbox.ExecOptions) error { return nil }
+func (f *fakeSandbox) Shell(context.Context, sandbox.ShellOptions) error         { return nil }
+
+type fakeProvider struct {
+	sandboxes map[string]*fakeSandbox
+	creates   int
+	removes   []string
+}
+
+func (p *fakeProvider) Name() string { return "podman" }
+
+func (p *fakeProvider) Capabilities() sandbox.Capabilities {
+	return sandbox.Capabilities{Agents: []string{"opencode"}, Images: image.Supported()}
+}
+
+func (p *fakeProvider) CheckAvailability(context.Context) error { return nil }
+
+func (p *fakeProvider) Create(_ context.Context, config sandbox.Config) (sandbox.Sandbox, error) {
+	if _, exists := p.sandboxes[config.Name]; exists {
+		return nil, errors.New("container already exists")
+	}
+	target := &fakeSandbox{id: config.Name, config: config, status: sandbox.StatusStopped}
+	if p.sandboxes == nil {
+		p.sandboxes = make(map[string]*fakeSandbox)
+	}
+	p.sandboxes[config.Name] = target
+	p.creates++
+	return target, nil
+}
+
+func (p *fakeProvider) Attach(_ context.Context, id string) (sandbox.Sandbox, error) {
+	target, ok := p.sandboxes[id]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", sandbox.ErrNotFound, id)
+	}
+	return target, nil
+}
+
+func (p *fakeProvider) Remove(_ context.Context, id string) error {
+	if _, ok := p.sandboxes[id]; !ok {
+		return fmt.Errorf("%w: %s", sandbox.ErrNotFound, id)
+	}
+	delete(p.sandboxes, id)
+	p.removes = append(p.removes, id)
+	return nil
+}
+
+type fakeAgent struct{}
+
+func (fakeAgent) Name() string { return "opencode" }
+
+func (fakeAgent) Capabilities() agent.Capabilities {
+	return agent.Capabilities{Providers: []string{"podman"}, Images: image.Supported()}
+}
+
+func (fakeAgent) CheckAvailability(context.Context) error                            { return nil }
+func (fakeAgent) Install(context.Context, sandbox.Sandbox) error                     { return nil }
+func (fakeAgent) Configure(context.Context, sandbox.Sandbox, agent.Config) error     { return nil }
+func (fakeAgent) Launch(context.Context, sandbox.Sandbox, agent.LaunchOptions) error { return nil }
+func (fakeAgent) Version(context.Context, sandbox.Sandbox) (string, error)           { return "v-test", nil }
+
+func testManager(t *testing.T) (*Manager, *fakeProvider) {
+	t.Helper()
+
+	agents := registry.New[agent.Agent]()
+	if err := agents.Register("opencode", fakeAgent{}); err != nil {
+		t.Fatalf("register agent: %v", err)
+	}
+	provider := &fakeProvider{sandboxes: make(map[string]*fakeSandbox)}
+	providers := registry.New[sandbox.SandboxProvider]()
+	if err := providers.Register("podman", provider); err != nil {
+		t.Fatalf("register provider: %v", err)
+	}
+
+	return &Manager{
+		Store:     Store{Dir: filepath.Join(t.TempDir(), "environments")},
+		Agents:    agents,
+		Providers: providers,
+	}, provider
+}
+
+func TestCreatePersistsConfigAndCreatesLabelledSandbox(t *testing.T) {
+	manager, provider := testManager(t)
+
+	cfg, err := manager.Create(context.Background(), "development", "opencode", "podman", image.Alpine)
+	if err != nil {
+		t.Fatalf("create environment: %v", err)
+	}
+	if cfg.ID == "" || cfg.Name != "development" {
+		t.Fatalf("config = %+v", cfg)
+	}
+	if cfg.Sandbox.Image != image.Alpine {
+		t.Fatalf("image = %q, want %q", cfg.Sandbox.Image, image.Alpine)
+	}
+	if provider.creates != 1 {
+		t.Fatalf("creates = %d, want 1", provider.creates)
+	}
+
+	loaded, err := manager.Get("development")
+	if err != nil {
+		t.Fatalf("get environment: %v", err)
+	}
+	if loaded.ID != cfg.ID {
+		t.Fatalf("persisted id = %q, want %q", loaded.ID, cfg.ID)
+	}
+
+	target := provider.sandboxes[cfg.Sandbox.ContainerName]
+	if target == nil {
+		t.Fatalf("sandbox %q was not created", cfg.Sandbox.ContainerName)
+	}
+	for key, want := range map[string]string{
+		"app": "opodmancode", "managed-by": "opodmancode",
+		"environment-id": cfg.ID, "environment-name": cfg.Name,
+	} {
+		if got := target.config.Labels[key]; got != want {
+			t.Fatalf("label %s = %q, want %q", key, got, want)
+		}
+	}
+	if target.config.Name != ContainerName("development") {
+		t.Fatalf("sandbox name = %q", target.config.Name)
+	}
+}
+
+func TestCreateUsesDefaultImageAndRejectsUnsupportedChoices(t *testing.T) {
+	manager, _ := testManager(t)
+
+	cfg, err := manager.Create(context.Background(), "default-image", "opencode", "podman", "")
+	if err != nil {
+		t.Fatalf("create with default image: %v", err)
+	}
+	if cfg.Sandbox.Image != image.Default() {
+		t.Fatalf("image = %q, want %q", cfg.Sandbox.Image, image.Default())
+	}
+
+	if _, err := manager.Create(context.Background(), "bad-image", "opencode", "podman", "ubuntu:24.04"); err == nil {
+		t.Fatal("expected unsupported image error")
+	}
+	if _, err := manager.Create(context.Background(), "bad-agent", "claude", "podman", image.Debian); err == nil {
+		t.Fatal("expected unsupported agent error")
+	}
+	if _, err := manager.Create(context.Background(), "bad-provider", "opencode", "docker", image.Debian); err == nil {
+		t.Fatal("expected unsupported provider error")
+	}
+}
+
+func TestCreateRejectsDuplicateNameAndID(t *testing.T) {
+	manager, _ := testManager(t)
+
+	if _, err := manager.Create(context.Background(), "development", "opencode", "podman", image.Debian); err != nil {
+		t.Fatalf("create first: %v", err)
+	}
+	if _, err := manager.Create(context.Background(), "development", "opencode", "podman", image.Debian); err == nil {
+		t.Fatal("expected duplicate name error")
+	}
+
+	cfg, err := manager.Store.Load("development")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	cfg.Name = "copy"
+	if err := manager.Store.Save(cfg); err != nil {
+		t.Fatalf("save duplicate id config: %v", err)
+	}
+	if err := manager.Store.EnsureUniqueID(cfg.ID, ""); err == nil {
+		t.Fatal("expected duplicate id error")
+	}
+}
+
+func TestStopStartRestartRemovePreservePersistentSandbox(t *testing.T) {
+	manager, provider := testManager(t)
+
+	cfg, err := manager.Create(context.Background(), "work", "opencode", "podman", image.Debian)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	name := cfg.Sandbox.ContainerName
+
+	if err := manager.Start(context.Background(), "work"); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	target := provider.sandboxes[name]
+	if target.starts != 1 || target.status != sandbox.StatusRunning {
+		t.Fatalf("sandbox after start = %+v", target)
+	}
+
+	if err := manager.Stop(context.Background(), "work"); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if target.stops != 1 || target.status != sandbox.StatusStopped {
+		t.Fatalf("sandbox after stop = %+v", target)
+	}
+	if provider.creates != 1 {
+		t.Fatalf("creates = %d, want 1 (no recreation)", provider.creates)
+	}
+
+	if err := manager.Restart(context.Background(), "work"); err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	if target.rests != 1 || target.status != sandbox.StatusRunning {
+		t.Fatalf("sandbox after restart = %+v", target)
+	}
+
+	if err := manager.Remove(context.Background(), "work"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if len(provider.removes) != 1 || provider.removes[0] != name {
+		t.Fatalf("removes = %v, want %q", provider.removes, name)
+	}
+	if _, err := manager.Get("work"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("get after remove = %v, want ErrNotFound", err)
+	}
+}
+
+func TestStartCreatesMissingSandboxFromExistingConfig(t *testing.T) {
+	manager, provider := testManager(t)
+
+	cfg, err := manager.Create(context.Background(), "recovered", "opencode", "podman", image.Debian)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	delete(provider.sandboxes, cfg.Sandbox.ContainerName)
+
+	if err := manager.Start(context.Background(), "recovered"); err != nil {
+		t.Fatalf("start after sandbox loss: %v", err)
+	}
+	if provider.creates != 2 {
+		t.Fatalf("creates = %d, want 2", provider.creates)
+	}
+	target := provider.sandboxes[cfg.Sandbox.ContainerName]
+	if target == nil || target.status != sandbox.StatusRunning {
+		t.Fatalf("recreated sandbox = %+v", target)
+	}
+}
+
+func TestListAndInspectReturnAbsentStateWithoutRecreating(t *testing.T) {
+	manager, provider := testManager(t)
+
+	cfg, err := manager.Create(context.Background(), "alpha", "opencode", "podman", image.Debian)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	delete(provider.sandboxes, cfg.Sandbox.ContainerName)
+
+	views, err := manager.List(context.Background())
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(views) != 1 || views[0].Info.Status != sandbox.StatusAbsent {
+		t.Fatalf("views = %+v", views)
+	}
+	view, err := manager.Inspect(context.Background(), "alpha")
+	if err != nil {
+		t.Fatalf("inspect: %v", err)
+	}
+	if view.Info.Status != sandbox.StatusAbsent {
+		t.Fatalf("inspect status = %q, want absent", view.Info.Status)
+	}
+	if provider.creates != 1 {
+		t.Fatalf("list/inspect recreated sandbox: creates = %d", provider.creates)
+	}
+}
+
+func TestStorePreservesUnknownFieldsAndPrivatePermissions(t *testing.T) {
+	store := Store{Dir: filepath.Join(t.TempDir(), "environments")}
+	cfg, err := New("fixture", "opencode", "podman", image.Debian)
+	if err != nil {
+		t.Fatalf("new config: %v", err)
+	}
+	if err := store.Save(cfg); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	path, err := store.Path("fixture")
+	if err != nil {
+		t.Fatalf("path: %v", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("permissions = %o, want 600", got)
+	}
+
+	seed, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	seeded := strings.TrimSpace(string(seed))[:len(strings.TrimSpace(string(seed)))-1] + `,"future":true}`
+	if err := os.WriteFile(path, []byte(seeded), 0o600); err != nil {
+		t.Fatalf("write seed: %v", err)
+	}
+
+	loaded, err := store.Load("fixture")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got := strings.TrimSpace(string(loaded.UnknownFields()["future"])); got != "true" {
+		t.Fatalf("unknown future = %s, want true", got)
+	}
+	if err := store.Save(loaded); err != nil {
+		t.Fatalf("resave: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read saved: %v", err)
+	}
+	if !strings.Contains(string(data), `"future": true`) && !strings.Contains(string(data), `"future":true`) {
+		t.Fatalf("unknown field not preserved: %s", data)
+	}
+}

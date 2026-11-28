@@ -1,0 +1,272 @@
+package environment
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"opodmancode/internal/agent"
+	"opodmancode/internal/app"
+	"opodmancode/internal/image"
+	"opodmancode/internal/registry"
+	"opodmancode/internal/sandbox"
+)
+
+// View combines stored environment settings with observed sandbox state.
+type View struct {
+	Config *Config
+	Info   sandbox.Info
+}
+
+// Manager coordinates environment config and provider lifecycle actions.
+// It depends only on core interfaces and registries.
+type Manager struct {
+	Store     Store
+	Agents    *registry.Registry[agent.Agent]
+	Providers *registry.Registry[sandbox.SandboxProvider]
+}
+
+// Create validates a new environment, creates its persistent sandbox, then
+// saves the config. Failed creation rolls back config and container state.
+func (m *Manager) Create(ctx context.Context, name, agentName, providerName, imageName string) (*Config, error) {
+	if imageName == "" {
+		imageName = image.Default()
+	}
+	a, p, err := m.resolveAdapters(agentName, providerName)
+	if err != nil {
+		return nil, err
+	}
+	if err := app.CheckCompatibility(a, p, imageName); err != nil {
+		return nil, err
+	}
+	if err := p.CheckAvailability(ctx); err != nil {
+		return nil, fmt.Errorf("check %s availability: %w", p.Name(), err)
+	}
+
+	cfg, err := New(name, agentName, providerName, imageName)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := m.Store.Load(name); err == nil {
+		return nil, fmt.Errorf("environment %q already exists", name)
+	} else if !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	if err := m.Store.EnsureUniqueID(cfg.ID, ""); err != nil {
+		return nil, err
+	}
+
+	target, err := p.Create(ctx, cfg.SandboxConfig())
+	if err != nil {
+		return nil, fmt.Errorf("create sandbox for %s: %w", name, err)
+	}
+	if err := m.Store.Save(cfg); err != nil {
+		if removeErr := p.Remove(ctx, target.ID()); removeErr != nil {
+			return nil, fmt.Errorf("save environment %s: %v (rollback failed: %v)", name, err, removeErr)
+		}
+		return nil, fmt.Errorf("save environment %s: %w", name, err)
+	}
+	return cfg, nil
+}
+
+// Get loads one environment config.
+func (m *Manager) Get(name string) (*Config, error) {
+	return m.Store.Load(name)
+}
+
+// List returns environments with best-effort sandbox status.
+func (m *Manager) List(ctx context.Context) ([]View, error) {
+	configs, err := m.Store.List()
+	if err != nil {
+		return nil, err
+	}
+
+	views := make([]View, 0, len(configs))
+	for _, cfg := range configs {
+		view := View{Config: cfg, Info: sandbox.Info{
+			Name:   cfg.Sandbox.ContainerName,
+			Status: sandbox.StatusAbsent,
+		}}
+		_, provider, err := m.resolveAdapters(cfg.Agent.Type, cfg.Sandbox.Provider)
+		if err != nil {
+			return nil, fmt.Errorf("environment %s: %w", cfg.Name, err)
+		}
+		target, err := provider.Attach(ctx, cfg.Sandbox.ContainerName)
+		if err == nil {
+			info, err := target.Inspect(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("inspect sandbox for %s: %w", cfg.Name, err)
+			}
+			view.Info = info
+		} else if !errors.Is(err, sandbox.ErrNotFound) {
+			return nil, fmt.Errorf("attach sandbox for %s: %w", cfg.Name, err)
+		}
+		views = append(views, view)
+	}
+	return views, nil
+}
+
+// Inspect returns full config and observed sandbox state for one environment.
+func (m *Manager) Inspect(ctx context.Context, name string) (View, error) {
+	cfg, err := m.Store.Load(name)
+	if err != nil {
+		return View{}, err
+	}
+	_, provider, err := m.resolveAdapters(cfg.Agent.Type, cfg.Sandbox.Provider)
+	if err != nil {
+		return View{}, err
+	}
+
+	view := View{Config: cfg, Info: sandbox.Info{
+		Name:   cfg.Sandbox.ContainerName,
+		Status: sandbox.StatusAbsent,
+	}}
+	target, err := provider.Attach(ctx, cfg.Sandbox.ContainerName)
+	if errors.Is(err, sandbox.ErrNotFound) {
+		return view, nil
+	}
+	if err != nil {
+		return View{}, fmt.Errorf("attach sandbox for %s: %w", name, err)
+	}
+	info, err := target.Inspect(ctx)
+	if err != nil {
+		return View{}, fmt.Errorf("inspect sandbox for %s: %w", name, err)
+	}
+	view.Info = info
+	return view, nil
+}
+
+// Start creates the sandbox if absent and starts it when stopped.
+func (m *Manager) Start(ctx context.Context, name string) error {
+	cfg, err := m.Store.Load(name)
+	if err != nil {
+		return err
+	}
+	_, provider, err := m.resolveAdapters(cfg.Agent.Type, cfg.Sandbox.Provider)
+	if err != nil {
+		return err
+	}
+	if err := provider.CheckAvailability(ctx); err != nil {
+		return fmt.Errorf("check %s availability: %w", provider.Name(), err)
+	}
+
+	target, err := provider.Attach(ctx, cfg.Sandbox.ContainerName)
+	if errors.Is(err, sandbox.ErrNotFound) {
+		target, err = provider.Create(ctx, cfg.SandboxConfig())
+		if err != nil {
+			return fmt.Errorf("create sandbox for %s: %w", name, err)
+		}
+	} else if err != nil {
+		return fmt.Errorf("attach sandbox for %s: %w", name, err)
+	}
+
+	info, err := target.Inspect(ctx)
+	if err != nil {
+		return fmt.Errorf("inspect sandbox for %s: %w", name, err)
+	}
+	if info.Status == sandbox.StatusRunning {
+		return nil
+	}
+	if err := target.Start(ctx); err != nil {
+		return fmt.Errorf("start sandbox for %s: %w", name, err)
+	}
+	return nil
+}
+
+// Stop stops a running sandbox without discarding its writable layer.
+func (m *Manager) Stop(ctx context.Context, name string) error {
+	target, provider, cfg, err := m.attach(ctx, name)
+	if err != nil {
+		return err
+	}
+	if err := provider.CheckAvailability(ctx); err != nil {
+		return fmt.Errorf("check %s availability: %w", provider.Name(), err)
+	}
+	info, err := target.Inspect(ctx)
+	if err != nil {
+		return fmt.Errorf("inspect sandbox for %s: %w", cfg.Name, err)
+	}
+	if info.Status == sandbox.StatusAbsent {
+		return fmt.Errorf("sandbox for %s is absent", name)
+	}
+	if err := target.Stop(ctx); err != nil {
+		return fmt.Errorf("stop sandbox for %s: %w", name, err)
+	}
+	return nil
+}
+
+// Restart restarts an existing managed sandbox.
+func (m *Manager) Restart(ctx context.Context, name string) error {
+	target, provider, _, err := m.attach(ctx, name)
+	if err != nil {
+		return err
+	}
+	if err := provider.CheckAvailability(ctx); err != nil {
+		return fmt.Errorf("check %s availability: %w", provider.Name(), err)
+	}
+	if err := target.Restart(ctx); err != nil {
+		return fmt.Errorf("restart sandbox for %s: %w", name, err)
+	}
+	return nil
+}
+
+// Remove deletes the managed container and then its config. It never removes
+// an unowned container.
+func (m *Manager) Remove(ctx context.Context, name string) error {
+	cfg, err := m.Store.Load(name)
+	if err != nil {
+		return err
+	}
+	_, provider, err := m.resolveAdapters(cfg.Agent.Type, cfg.Sandbox.Provider)
+	if err != nil {
+		return err
+	}
+	if err := provider.CheckAvailability(ctx); err != nil {
+		return fmt.Errorf("check %s availability: %w", provider.Name(), err)
+	}
+
+	target, err := provider.Attach(ctx, cfg.Sandbox.ContainerName)
+	if err == nil {
+		if err := provider.Remove(ctx, target.ID()); err != nil {
+			return fmt.Errorf("remove sandbox for %s: %w", name, err)
+		}
+	} else if !errors.Is(err, sandbox.ErrNotFound) {
+		return fmt.Errorf("attach sandbox for %s: %w", name, err)
+	}
+
+	if err := m.Store.Delete(name); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (m *Manager) attach(ctx context.Context, name string) (sandbox.Sandbox, sandbox.SandboxProvider, *Config, error) {
+	cfg, err := m.Store.Load(name)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	_, provider, err := m.resolveAdapters(cfg.Agent.Type, cfg.Sandbox.Provider)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	target, err := provider.Attach(ctx, cfg.Sandbox.ContainerName)
+	if errors.Is(err, sandbox.ErrNotFound) {
+		return nil, nil, nil, fmt.Errorf("sandbox for %s is absent", name)
+	}
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("attach sandbox for %s: %w", name, err)
+	}
+	return target, provider, cfg, nil
+}
+
+func (m *Manager) resolveAdapters(agentName, providerName string) (agent.Agent, sandbox.SandboxProvider, error) {
+	a, err := m.Agents.Resolve(agentName)
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolve agent %s: %w", agentName, err)
+	}
+	p, err := m.Providers.Resolve(providerName)
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolve provider %s: %w", providerName, err)
+	}
+	return a, p, nil
+}

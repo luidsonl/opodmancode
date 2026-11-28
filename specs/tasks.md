@@ -24,7 +24,7 @@ Rules: one task at a time, in dependency order; add unit tests when behavior is 
 
 ## Phase 2 — Environments (depends on Phase 1)
 
-- [ ] T-07 Implement environment model, per-environment JSON config, and lifecycle commands (`create`, `ls`, `inspect`, `start`, `stop`, `restart`, `rm`). Refs R-02, R-05. **Done:** U-02 passes.
+- [x] T-07 Implement environment model, per-environment JSON config, and lifecycle commands (`create`, `ls`, `inspect`, `start`, `stop`, `restart`, `rm`). Refs R-02, R-05. **Done:** U-02 passes: stable ids, per-env persistence, reuse without recreation, supported-only choices, consent-gated removal.
 - [ ] T-08 Implement active environment selection, `--env` override, and list marker. Refs R-06. **Done:** U-03 passes; no sandbox state change from `env use`.
 
 ## Phase 3 — Podman integration (depends on Phase 2; T-00 for Q-02)

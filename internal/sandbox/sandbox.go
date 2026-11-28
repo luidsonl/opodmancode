@@ -2,7 +2,14 @@
 // It must not import concrete providers.
 package sandbox
 
-import "context"
+import (
+	"context"
+	"errors"
+)
+
+// ErrNotFound means a managed sandbox does not exist. Providers must wrap it
+// only when positively determined from ownership-aware inspection.
+var ErrNotFound = errors.New("managed sandbox not found")
 
 // Status is the lifecycle state of a sandbox.
 type Status string

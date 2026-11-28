@@ -1,0 +1,181 @@
+package cmd
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"text/tabwriter"
+
+	"github.com/spf13/cobra"
+
+	"opodmancode/internal/config"
+	"opodmancode/internal/environment"
+	"opodmancode/internal/image"
+)
+
+type envFactories struct {
+	manager func() (*environment.Manager, error)
+}
+
+func newEnvFactories() envFactories {
+	return envFactories{manager: func() (*environment.Manager, error) {
+		agents, err := newAgentRegistry()
+		if err != nil {
+			return nil, err
+		}
+		providers, err := newProviderRegistry()
+		if err != nil {
+			return nil, err
+		}
+		dir, err := config.DefaultDir()
+		if err != nil {
+			return nil, err
+		}
+		return &environment.Manager{
+			Store:     environment.Store{Dir: filepath.Join(dir, "environments")},
+			Agents:    agents,
+			Providers: providers,
+		}, nil
+	}}
+}
+
+func addEnvCommands(root *cobra.Command, factories envFactories) {
+	envCmd := &cobra.Command{
+		Use:   "env",
+		Short: "Manage persistent environments",
+	}
+
+	var agentName, providerName, imageName string
+	createCmd := &cobra.Command{
+		Use:   "create NAME",
+		Short: "Create an environment and its persistent sandbox",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			manager, err := factories.manager()
+			if err != nil {
+				return err
+			}
+			cfg, err := manager.Create(cmd.Context(), args[0], agentName, providerName, imageName)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "created %s (id: %s, image: %s)\n", cfg.Name, cfg.ID, cfg.Sandbox.Image)
+			return err
+		},
+	}
+	createCmd.Flags().StringVar(&agentName, "agent", "opencode", "agent identifier")
+	createCmd.Flags().StringVar(&providerName, "provider", "podman", "sandbox provider identifier")
+	createCmd.Flags().StringVar(&imageName, "image", image.Default(), "supported base image identifier")
+
+	envCmd.AddCommand(createCmd)
+	envCmd.AddCommand(&cobra.Command{
+		Use:   "ls",
+		Short: "List environments",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			manager, err := factories.manager()
+			if err != nil {
+				return err
+			}
+			views, err := manager.List(cmd.Context())
+			if err != nil {
+				return err
+			}
+			writer := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
+			if _, err := fmt.Fprintln(writer, "NAME\tID\tAGENT\tPROVIDER\tIMAGE\tSTATUS"); err != nil {
+				return err
+			}
+			for _, view := range views {
+				if _, err := fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%s\t%s\n",
+					view.Config.Name,
+					view.Config.ID,
+					view.Config.Agent.Type,
+					view.Config.Sandbox.Provider,
+					view.Config.Sandbox.Image,
+					view.Info.Status,
+				); err != nil {
+					return err
+				}
+			}
+			return writer.Flush()
+		},
+	})
+
+	envCmd.AddCommand(newLifecycleCommand(factories, "start", "Start an environment sandbox", func(m *environment.Manager, ctx context.Context, name string) error {
+		return m.Start(ctx, name)
+	}))
+	envCmd.AddCommand(newLifecycleCommand(factories, "stop", "Stop an environment sandbox", func(m *environment.Manager, ctx context.Context, name string) error {
+		return m.Stop(ctx, name)
+	}))
+	envCmd.AddCommand(newLifecycleCommand(factories, "restart", "Restart an environment sandbox", func(m *environment.Manager, ctx context.Context, name string) error {
+		return m.Restart(ctx, name)
+	}))
+
+	envCmd.AddCommand(&cobra.Command{
+		Use:   "inspect NAME",
+		Short: "Inspect an environment and its sandbox",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			manager, err := factories.manager()
+			if err != nil {
+				return err
+			}
+			view, err := manager.Inspect(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			data, err := json.MarshalIndent(view.Config, "", "  ")
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "sandbox_status: %s\nsandbox_id: %s\n%s\n",
+				view.Info.Status, view.Info.ID, data)
+			return err
+		},
+	})
+
+	var force bool
+	removeCmd := &cobra.Command{
+		Use:   "rm NAME",
+		Short: "Remove an environment and its managed sandbox",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !force {
+				return fmt.Errorf("removing %s destroys its sandbox state; rerun with --force to confirm", args[0])
+			}
+			manager, err := factories.manager()
+			if err != nil {
+				return err
+			}
+			if err := manager.Remove(cmd.Context(), args[0]); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "removed %s\n", args[0])
+			return err
+		},
+	}
+	removeCmd.Flags().BoolVar(&force, "force", false, "confirm removal of persistent sandbox state")
+	envCmd.AddCommand(removeCmd)
+
+	root.AddCommand(envCmd)
+}
+
+func newLifecycleCommand(factories envFactories, use, short string, run func(*environment.Manager, context.Context, string) error) *cobra.Command {
+	return &cobra.Command{
+		Use:   use + " NAME",
+		Short: short,
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			manager, err := factories.manager()
+			if err != nil {
+				return err
+			}
+			if err := run(manager, cmd.Context(), args[0]); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", use, args[0])
+			return err
+		},
+	}
+}

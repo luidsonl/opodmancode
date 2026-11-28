@@ -1,0 +1,205 @@
+package cmd
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"opodmancode/internal/agent"
+	"opodmancode/internal/environment"
+	"opodmancode/internal/image"
+	"opodmancode/internal/registry"
+	"opodmancode/internal/sandbox"
+)
+
+type envFakeAgent struct{}
+
+func (envFakeAgent) Name() string { return "opencode" }
+
+func (envFakeAgent) Capabilities() agent.Capabilities {
+	return agent.Capabilities{Providers: []string{"podman"}, Images: image.Supported()}
+}
+
+func (envFakeAgent) CheckAvailability(context.Context) error                            { return nil }
+func (envFakeAgent) Install(context.Context, sandbox.Sandbox) error                     { return nil }
+func (envFakeAgent) Configure(context.Context, sandbox.Sandbox, agent.Config) error     { return nil }
+func (envFakeAgent) Launch(context.Context, sandbox.Sandbox, agent.LaunchOptions) error { return nil }
+func (envFakeAgent) Version(context.Context, sandbox.Sandbox) (string, error)           { return "v-test", nil }
+
+type envFakeSandbox struct {
+	id     string
+	status sandbox.Status
+}
+
+func (f *envFakeSandbox) ID() string { return f.id }
+
+func (f *envFakeSandbox) Inspect(context.Context) (sandbox.Info, error) {
+	return sandbox.Info{ID: f.id, Status: f.status}, nil
+}
+func (f *envFakeSandbox) Start(context.Context) error {
+	f.status = sandbox.StatusRunning
+	return nil
+}
+func (f *envFakeSandbox) Stop(context.Context) error {
+	f.status = sandbox.StatusStopped
+	return nil
+}
+func (f *envFakeSandbox) Restart(context.Context) error {
+	f.status = sandbox.StatusRunning
+	return nil
+}
+func (f *envFakeSandbox) Exec(context.Context, []string, sandbox.ExecOptions) error { return nil }
+func (f *envFakeSandbox) Shell(context.Context, sandbox.ShellOptions) error         { return nil }
+
+type envFakeProvider struct {
+	sandboxes map[string]*envFakeSandbox
+}
+
+func (p *envFakeProvider) Name() string { return "podman" }
+
+func (p *envFakeProvider) Capabilities() sandbox.Capabilities {
+	return sandbox.Capabilities{Agents: []string{"opencode"}, Images: image.Supported()}
+}
+func (p *envFakeProvider) CheckAvailability(context.Context) error { return nil }
+func (p *envFakeProvider) Create(_ context.Context, config sandbox.Config) (sandbox.Sandbox, error) {
+	target := &envFakeSandbox{id: config.Name, status: sandbox.StatusStopped}
+	p.sandboxes[config.Name] = target
+	return target, nil
+}
+func (p *envFakeProvider) Attach(_ context.Context, id string) (sandbox.Sandbox, error) {
+	target, ok := p.sandboxes[id]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", sandbox.ErrNotFound, id)
+	}
+	return target, nil
+}
+func (p *envFakeProvider) Remove(_ context.Context, id string) error {
+	if _, ok := p.sandboxes[id]; !ok {
+		return fmt.Errorf("%w: %s", sandbox.ErrNotFound, id)
+	}
+	delete(p.sandboxes, id)
+	return nil
+}
+
+func envTestFactories(t *testing.T) (envFactories, *envFakeProvider) {
+	t.Helper()
+
+	agents := registry.New[agent.Agent]()
+	if err := agents.Register("opencode", envFakeAgent{}); err != nil {
+		t.Fatalf("register agent: %v", err)
+	}
+	provider := &envFakeProvider{sandboxes: make(map[string]*envFakeSandbox)}
+	providers := registry.New[sandbox.SandboxProvider]()
+	if err := providers.Register("podman", provider); err != nil {
+		t.Fatalf("register provider: %v", err)
+	}
+
+	dir := filepath.Join(t.TempDir(), "environments")
+	factories := envFactories{manager: func() (*environment.Manager, error) {
+		return &environment.Manager{
+			Store:     environment.Store{Dir: dir},
+			Agents:    agents,
+			Providers: providers,
+		}, nil
+	}}
+	return factories, provider
+}
+
+func executeEnv(t *testing.T, factories envFactories, args ...string) (string, error) {
+	t.Helper()
+
+	root := newRootCmd("v-test", newAppFactories())
+	addEnvCommands(root, factories)
+	var out bytes.Buffer
+	root.SetArgs(args)
+	root.SetOut(&out)
+	root.SetErr(&out)
+	err := root.Execute()
+	return out.String(), err
+}
+
+func TestEnvLifecycleCommands(t *testing.T) {
+	factories, provider := envTestFactories(t)
+
+	out, err := executeEnv(t, factories, "env", "create", "development", "--image", "alpine:3.20")
+	if err != nil {
+		t.Fatalf("create: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "created development") || !strings.Contains(out, image.Alpine) {
+		t.Fatalf("create output = %q", out)
+	}
+
+	out, err = executeEnv(t, factories, "env", "ls")
+	if err != nil {
+		t.Fatalf("ls: %v\n%s", err, out)
+	}
+	for _, want := range []string{"NAME", "development", "opencode", "podman", image.Alpine, "stopped"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("ls output does not contain %q: %s", want, out)
+		}
+	}
+
+	for _, command := range []string{"start", "stop", "restart"} {
+		out, err = executeEnv(t, factories, "env", command, "development")
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", command, err, out)
+		}
+	}
+	target := provider.sandboxes[environment.ContainerName("development")]
+	if target == nil || target.status != sandbox.StatusRunning {
+		t.Fatalf("sandbox after lifecycle commands = %+v", target)
+	}
+
+	out, err = executeEnv(t, factories, "env", "inspect", "development")
+	if err != nil {
+		t.Fatalf("inspect: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, `"name": "development"`) || !strings.Contains(out, "sandbox_status: running") {
+		t.Fatalf("inspect output = %s", out)
+	}
+}
+
+func TestEnvRemoveRequiresConsent(t *testing.T) {
+	factories, provider := envTestFactories(t)
+
+	if _, err := executeEnv(t, factories, "env", "create", "work"); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	out, err := executeEnv(t, factories, "env", "rm", "work")
+	if err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("rm without force error = %v, want consent guidance", err)
+	}
+	if len(provider.sandboxes) != 1 {
+		t.Fatal("sandbox was removed without consent")
+	}
+
+	out, err = executeEnv(t, factories, "env", "rm", "work", "--force")
+	if err != nil {
+		t.Fatalf("rm --force: %v\n%s", err, out)
+	}
+	if len(provider.sandboxes) != 0 {
+		t.Fatal("sandbox was not removed")
+	}
+	if !strings.Contains(out, "removed work") {
+		t.Fatalf("rm output = %q", out)
+	}
+}
+
+func TestEnvCreateRejectsUnsupportedOptions(t *testing.T) {
+	factories, _ := envTestFactories(t)
+
+	tests := [][]string{
+		{"env", "create", "bad-image", "--image", "ubuntu:24.04"},
+		{"env", "create", "bad-agent", "--agent", "claude"},
+		{"env", "create", "bad-provider", "--provider", "docker"},
+	}
+	for _, args := range tests {
+		if _, err := executeEnv(t, factories, args...); err == nil {
+			t.Fatalf("%v: expected explicit error", args)
+		}
+	}
+}
