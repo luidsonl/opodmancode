@@ -5,6 +5,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"io"
 )
 
 // ErrNotFound means a managed sandbox does not exist. Providers must wrap it
@@ -51,6 +52,9 @@ type ExecOptions struct {
 	WorkingDir string
 	Env        []string
 	TTY        bool
+	Stdin      io.Reader
+	Stdout     io.Writer
+	Stderr     io.Writer
 }
 
 // ShellOptions controls an interactive shell.
@@ -58,6 +62,9 @@ type ShellOptions struct {
 	WorkingDir string
 	Env        []string
 	TTY        bool
+	Stdin      io.Reader
+	Stdout     io.Writer
+	Stderr     io.Writer
 }
 
 // Info is the observed state of a sandbox.

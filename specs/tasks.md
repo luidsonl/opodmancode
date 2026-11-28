@@ -30,7 +30,7 @@ Rules: one task at a time, in dependency order; add unit tests when behavior is 
 ## Phase 3 — Podman integration (depends on Phase 2; T-00 for Q-02)
 
 - [x] T-09 Implement Podman availability/runtime checks and argv-based process execution with context and signal handling. Refs R-08, R-15. **Done:** U-11 covers availability; executor tests prove argv-only execution, context cancellation, and signal forwarding; no `sh -c` in product code.
-- [ ] T-10 Implement labelled container creation, inspect, start, stop, restart, remove, exec, shell, and reuse. Refs R-02, R-08, R-10. **Done:** I-01…I-05, I-11 pass.
+- [x] T-10 Implement labelled container creation, inspect, start, stop, restart, remove, exec, shell, and reuse. Refs R-02, R-08, R-10. **Done:** unit tests cover argv/labels/ownership; gated I-01…I-05 and I-11 Podman integration tests pass locally.
 - [ ] T-11 Implement terminal/TTY forwarding and actionable provider errors. Refs R-15, R-17. **Done:** I-04, I-05 pass; failure paths reviewed.
 
 ## Phase 4 — OpenCode integration (depends on Phase 3; T-00 for Q-04)
