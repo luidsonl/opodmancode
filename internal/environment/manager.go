@@ -174,7 +174,42 @@ func (m *Manager) EnsureRunning(ctx context.Context, name string) (sandbox.Sandb
 			return nil, nil, fmt.Errorf("start sandbox for %s: %w", name, err)
 		}
 	}
+	if err := ensureAgentReady(ctx, a, cfg, target); err != nil {
+		return nil, nil, fmt.Errorf("agent %s in environment %s is not ready: %w", cfg.Agent.Type, name, err)
+	}
 	return target, cfg, nil
+}
+
+func ensureAgentReady(ctx context.Context, a agent.Agent, cfg *Config, target sandbox.Sandbox) error {
+	if _, err := a.Version(ctx, target); err == nil {
+		return nil
+	}
+	if err := a.Install(ctx, target); err != nil {
+		return fmt.Errorf("install agent: %w", err)
+	}
+	if err := a.Configure(ctx, target, agent.Config{Version: cfg.Agent.Version}); err != nil {
+		return fmt.Errorf("configure agent: %w", err)
+	}
+	if _, err := a.Version(ctx, target); err != nil {
+		return fmt.Errorf("verify agent: %w", err)
+	}
+	return nil
+}
+
+// Launch resolves an environment to a running sandbox and launches its agent.
+func (m *Manager) Launch(ctx context.Context, name string, options agent.LaunchOptions) error {
+	target, cfg, err := m.EnsureRunning(ctx, name)
+	if err != nil {
+		return err
+	}
+	a, err := m.Agents.Resolve(cfg.Agent.Type)
+	if err != nil {
+		return fmt.Errorf("resolve agent %s: %w", cfg.Agent.Type, err)
+	}
+	if err := a.Launch(ctx, target, options); err != nil {
+		return fmt.Errorf("launch agent %s: %w", cfg.Agent.Type, err)
+	}
+	return nil
 }
 
 // Start creates the sandbox if absent and starts it when stopped.

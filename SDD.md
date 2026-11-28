@@ -8,7 +8,7 @@
 | --- | --- |
 | Document ID | SDD-OC-001 |
 | Design subject | Opodman Code CLI |
-| Version | 0.7 |
+| Version | 0.8 |
 | Status | Draft — pre-implementation |
 | Date of issue | 2026-11-28 |
 | Audience | Implementers, testers, maintainers, adapter authors, security reviewer |
@@ -27,6 +27,7 @@
 | 0.5 | 2026-11-28 | Closed Q-05 with ADR-0001: adapter-declared compatibility. |
 | 0.6 | 2026-11-28 | Closed Q-03 with ADR-0002: Debian default plus Alpine. |
 | 0.7 | 2026-11-28 | Added Podman-first runtime detection with Docker reported as unsupported. |
+| 0.8 | 2026-11-28 | Closed Q-04 with ADR-0003: in-sandbox OpenCode login only. |
 
 ### Contents
 
@@ -458,7 +459,7 @@ Governs: Resource viewpoint. Addresses: DC-08.
 | Host filesystem | Only explicitly authorized canonical paths | Never home, SSH, cloud creds, browser profiles, password stores. |
 | Network | Per-environment outbound rules; mechanism open (Q-01) | `-p` is inbound publishing, not outbound policy. |
 | Terminal | TTY forwarding for interactive sessions | Signal handling and stdio forwarding required. |
-| Secrets | None stored in config/logs | In-sandbox auth mechanism open (§8). |
+| Secrets | None stored in config/logs | In-sandbox login only (ADR-0003); host credentials never copied or mounted. |
 
 ## 5. Design rationale
 
@@ -471,7 +472,7 @@ Governs: Resource viewpoint. Addresses: DC-08.
 | DR-005 | Per-environment canonicalized mount authorization | Global allowlist; implicit cwd mount | Least privilege; prevents cross-env leakage and symlink bypass. | DC-06 | 4.8, OV-01 |
 | DR-006 | Network rules require real enforcement | Config-only allowlist | Config is not a boundary; mechanism is an open question (§8). | DC-06 | 4.10, OV-01 |
 | DR-007 | Explicit supported base images with pinned tags | Arbitrary user image strings | Reproducible envs; distro-specific logic stays in adapter. v1 set/default in ADR-0002. | DC-04, DC-08 | 4.5 |
-| DR-008 | No plaintext secrets in config/logs | Store tokens for convenience | Prevents credential leakage; requires deliberate in-sandbox auth (§8). | DC-06 | 4.5, OV-01 |
+| DR-008 | No plaintext secrets in config/logs | Store tokens for convenience | Prevents credential leakage; in-sandbox login only (ADR-0003). | DC-06 | 4.5, OV-01 |
 | DR-009 | Consent + tested migration for recreation | Silent recreate on config change | Protects installed state and user data; adds explicit UX step. | DC-05 | 4.9 |
 | DR-010 | Label-based ownership | Name matching; all containers | Prevents managing unrelated containers; labels must be checked positively. | DC-06 | 4.1, OV-01 |
 | DR-011 | Adapter-declared compatibility | Static matrix in core; deferred checks | New adapters stay additive; unsupported combinations fail before sandbox creation. | DC-02, DC-03 | 4.3, ADR-0001 |
@@ -506,7 +507,7 @@ Assumptions: Podman CLI remains available on target hosts; a single developer/us
 | R-06 | Global active env; `--env` override; selection rules | ENT-01, state machine §4.9 | 4.5, 4.9 | U-02, U-03 |
 | R-07 | SandboxProvider contract | IF-03 | 4.3, 4.7 | U-04 |
 | R-08 | Podman adapter: CLI, labels, rootless, ownership | CMP-08, IF-05, OV-02 | 4.2, 4.10 | I-01…I-06, I-11 |
-| R-09 | Agent contract; OpenCode installed in sandbox | IF-02, CMP-07 | 4.3, 4.8 | I-06 |
+| R-09 | Agent contract; OpenCode installed in sandbox | IF-02, CMP-07, ADR-0003 | 4.3, 4.8 | I-06 |
 | R-10 | Lifecycle flow; no disposable containers | §4.8 flow, §4.9 states | 4.8, 4.9 | I-01, I-02, I-03 |
 | R-11 | Container recreation consent/migration | DR-009, §4.9 | 4.9, OV-02 | I-12 |
 | R-12 | Explicit mounts, canonicalization, per-env auth | CMP-05, ENT-03, IF-06 | 4.5, 4.8 | U-07, U-08, I-07, I-08 |
@@ -530,7 +531,7 @@ Each answered question moves into the affected section and is recorded as an ADR
 | Q-01 | Which outbound enforcement mechanism ships in v1, and what limitation is documented if filtering is incomplete? | Security reviewer | Phase 6 | Open |
 | Q-02 | Which container recreation/migration strategy is reliable enough to automate? | Design owner | Phases 3/5 | Open |
 | Q-03 | Which base images are supported and which is the documented default? | Project owner | Phase 1 | Answered — ADR-0002 |
-| Q-04 | How does a user configure agent authentication inside an environment without copying host credentials? | Security reviewer | Phase 4 | Open |
+| Q-04 | How does a user configure agent authentication inside an environment without copying host credentials? | Project owner | Phase 4 | Answered — ADR-0003 |
 | Q-05 | Are compatibility checks a static matrix or adapter-declared capabilities? | Project owner | Phase 1 | Answered — ADR-0001 |
 
 ## 9. Implementation plan

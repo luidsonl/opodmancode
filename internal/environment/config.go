@@ -109,6 +109,7 @@ func (c Config) Labels() map[string]string {
 		"environment-id":   c.ID,
 		"environment-name": c.Name,
 		"version":          fmt.Sprintf("%d", c.Version),
+		"image":            c.Sandbox.Image,
 	}
 }
 

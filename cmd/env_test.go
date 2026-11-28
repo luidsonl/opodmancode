@@ -16,19 +16,24 @@ import (
 	"opodmancode/internal/sandbox"
 )
 
-type envFakeAgent struct{}
+type envFakeAgent struct {
+	launches []agent.LaunchOptions
+}
 
-func (envFakeAgent) Name() string { return "opencode" }
+func (*envFakeAgent) Name() string { return "opencode" }
 
-func (envFakeAgent) Capabilities() agent.Capabilities {
+func (*envFakeAgent) Capabilities() agent.Capabilities {
 	return agent.Capabilities{Providers: []string{"podman"}, Images: image.Supported()}
 }
 
-func (envFakeAgent) CheckAvailability(context.Context) error                            { return nil }
-func (envFakeAgent) Install(context.Context, sandbox.Sandbox) error                     { return nil }
-func (envFakeAgent) Configure(context.Context, sandbox.Sandbox, agent.Config) error     { return nil }
-func (envFakeAgent) Launch(context.Context, sandbox.Sandbox, agent.LaunchOptions) error { return nil }
-func (envFakeAgent) Version(context.Context, sandbox.Sandbox) (string, error)           { return "v-test", nil }
+func (*envFakeAgent) CheckAvailability(context.Context) error                        { return nil }
+func (*envFakeAgent) Install(context.Context, sandbox.Sandbox) error                 { return nil }
+func (*envFakeAgent) Configure(context.Context, sandbox.Sandbox, agent.Config) error { return nil }
+func (f *envFakeAgent) Launch(_ context.Context, _ sandbox.Sandbox, options agent.LaunchOptions) error {
+	f.launches = append(f.launches, options)
+	return nil
+}
+func (*envFakeAgent) Version(context.Context, sandbox.Sandbox) (string, error) { return "v-test", nil }
 
 type envFakeSandbox struct {
 	id           string
@@ -99,10 +104,16 @@ func (p *envFakeProvider) Remove(_ context.Context, id string) error {
 }
 
 func envTestFactories(t *testing.T) (envFactories, *envFakeProvider) {
+	factories, provider, _ := envTestFactoriesWithAgent(t)
+	return factories, provider
+}
+
+func envTestFactoriesWithAgent(t *testing.T) (envFactories, *envFakeProvider, *envFakeAgent) {
 	t.Helper()
 
+	agentInstance := &envFakeAgent{}
 	agents := registry.New[agent.Agent]()
-	if err := agents.Register("opencode", envFakeAgent{}); err != nil {
+	if err := agents.Register("opencode", agentInstance); err != nil {
 		t.Fatalf("register agent: %v", err)
 	}
 	provider := &envFakeProvider{sandboxes: make(map[string]*envFakeSandbox)}
@@ -123,7 +134,7 @@ func envTestFactories(t *testing.T) (envFactories, *envFakeProvider) {
 			}, nil
 		},
 	}
-	return factories, provider
+	return factories, provider, agentInstance
 }
 
 func executeEnv(t *testing.T, factories envFactories, args ...string) (string, error) {
@@ -145,6 +156,7 @@ func executeExecution(t *testing.T, factories envFactories, input io.Reader, arg
 	root := newRootCmd("v-test", newAppFactories())
 	addEnvCommands(root, factories)
 	addExecutionCommands(root, factories)
+	addLaunchCommand(root, factories)
 	var out bytes.Buffer
 	root.SetArgs(args)
 	root.SetIn(input)

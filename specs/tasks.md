@@ -9,7 +9,7 @@ Rules: one task at a time, in dependency order; add unit tests when behavior is 
 
 ## Phase 0 — Resolve blocking questions
 
-- [ ] T-00 Resolve Q-03 (supported base images + default), Q-05 (compatibility model), Q-04 (in-sandbox auth), Q-02 (migration strategy), Q-01 (network enforcement) as needed by their phase. **Progress:** Q-05 answered in ADR-0001; Q-03 answered in ADR-0002. **Done:** remaining questions have ADRs or explicit deferrals; affected artifacts updated.
+- [ ] T-00 Resolve Q-03 (supported base images + default), Q-05 (compatibility model), Q-04 (in-sandbox auth), Q-02 (migration strategy), Q-01 (network enforcement) as needed by their phase. **Progress:** Q-05 answered in ADR-0001; Q-03 answered in ADR-0002; Q-04 answered in ADR-0003. **Done:** remaining questions have ADRs or explicit deferrals; affected artifacts updated.
 
 ## Phase 1 — Foundation (depends on T-00 for Q-03/Q-05)
 
@@ -33,9 +33,9 @@ Rules: one task at a time, in dependency order; add unit tests when behavior is 
 - [x] T-10 Implement labelled container creation, inspect, start, stop, restart, remove, exec, shell, and reuse. Refs R-02, R-08, R-10. **Done:** unit tests cover argv/labels/ownership; gated I-01…I-05 and I-11 Podman integration tests pass locally.
 - [x] T-11 Implement terminal/TTY forwarding and actionable provider errors. Refs R-15, R-17. **Done:** I-04, I-05 pass with gated Podman exec; unit tests cover auto/forced TTY, stdio forwarding, and provider-error context; §4.8 failure paths updated.
 
-## Phase 4 — OpenCode integration (depends on Phase 3; T-00 for Q-04)
+## Phase 4 — OpenCode integration (depends on Phase 3; Q-04 resolved in ADR-0003)
 
-- [ ] T-12 Implement in-sandbox OpenCode install, verification, configure, version, and launch. Refs R-09. **Done:** I-06 passes.
+- [x] T-12 Implement in-sandbox OpenCode install, verification, configure, version, and launch. Refs R-09. **Done:** I-06 passes with a real persistent container; unit tests cover Debian/Alpine install steps, skip-if-present, configure, version, argv/stdio launch, manager ensure/launch, and CLI launch forms.
 - [ ] T-13 Implement deliberate in-environment auth guidance/mechanism. Refs R-09. **Done:** Q-04 ADR linked; no host credential copy.
 
 ## Phase 5 — Filesystem authorization (depends on Phase 3; T-00 for Q-02)

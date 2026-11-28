@@ -95,25 +95,57 @@ func (p *fakeProvider) Remove(_ context.Context, id string) error {
 	return nil
 }
 
-type fakeAgent struct{}
+type fakeAgent struct {
+	launches   []agent.LaunchOptions
+	versions   int
+	installs   int
+	configures int
+	versionOK  bool
+}
 
-func (fakeAgent) Name() string { return "opencode" }
+func (*fakeAgent) Name() string { return "opencode" }
 
-func (fakeAgent) Capabilities() agent.Capabilities {
+func (*fakeAgent) Capabilities() agent.Capabilities {
 	return agent.Capabilities{Providers: []string{"podman"}, Images: image.Supported()}
 }
 
-func (fakeAgent) CheckAvailability(context.Context) error                            { return nil }
-func (fakeAgent) Install(context.Context, sandbox.Sandbox) error                     { return nil }
-func (fakeAgent) Configure(context.Context, sandbox.Sandbox, agent.Config) error     { return nil }
-func (fakeAgent) Launch(context.Context, sandbox.Sandbox, agent.LaunchOptions) error { return nil }
-func (fakeAgent) Version(context.Context, sandbox.Sandbox) (string, error)           { return "v-test", nil }
+func (*fakeAgent) CheckAvailability(context.Context) error { return nil }
+
+func (f *fakeAgent) Install(context.Context, sandbox.Sandbox) error {
+	f.installs++
+	f.versionOK = true
+	return nil
+}
+
+func (f *fakeAgent) Configure(context.Context, sandbox.Sandbox, agent.Config) error {
+	f.configures++
+	return nil
+}
+
+func (f *fakeAgent) Launch(_ context.Context, _ sandbox.Sandbox, options agent.LaunchOptions) error {
+	f.launches = append(f.launches, options)
+	return nil
+}
+
+func (f *fakeAgent) Version(context.Context, sandbox.Sandbox) (string, error) {
+	f.versions++
+	if !f.versionOK {
+		return "", errors.New("agent is not installed")
+	}
+	return "v-test", nil
+}
 
 func testManager(t *testing.T) (*Manager, *fakeProvider) {
+	manager, provider, _ := testManagerWithAgent(t)
+	return manager, provider
+}
+
+func testManagerWithAgent(t *testing.T) (*Manager, *fakeProvider, *fakeAgent) {
 	t.Helper()
 
+	agentInstance := &fakeAgent{versionOK: true}
 	agents := registry.New[agent.Agent]()
-	if err := agents.Register("opencode", fakeAgent{}); err != nil {
+	if err := agents.Register("opencode", agentInstance); err != nil {
 		t.Fatalf("register agent: %v", err)
 	}
 	provider := &fakeProvider{sandboxes: make(map[string]*fakeSandbox)}
@@ -126,7 +158,7 @@ func testManager(t *testing.T) (*Manager, *fakeProvider) {
 		Store:     Store{Dir: filepath.Join(t.TempDir(), "environments")},
 		Agents:    agents,
 		Providers: providers,
-	}, provider
+	}, provider, agentInstance
 }
 
 func TestCreatePersistsConfigAndCreatesLabelledSandbox(t *testing.T) {
@@ -258,6 +290,52 @@ func TestStopStartRestartRemovePreservePersistentSandbox(t *testing.T) {
 	}
 	if _, err := manager.Get("work"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("get after remove = %v, want ErrNotFound", err)
+	}
+}
+
+func TestEnsureRunningInstallsAndConfiguresAgentWhenMissing(t *testing.T) {
+	manager, _, agentInstance := testManagerWithAgent(t)
+	agentInstance.versionOK = false
+
+	if _, err := manager.Create(context.Background(), "development", "opencode", "podman", image.Debian); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, _, err := manager.EnsureRunning(context.Background(), "development"); err != nil {
+		t.Fatalf("ensure running: %v", err)
+	}
+	if agentInstance.installs != 1 || agentInstance.configures != 1 {
+		t.Fatalf("installs = %d, configures = %d", agentInstance.installs, agentInstance.configures)
+	}
+	if agentInstance.versions < 2 {
+		t.Fatalf("version checks = %d, want pre/post-install verification", agentInstance.versions)
+	}
+
+	if _, _, err := manager.EnsureRunning(context.Background(), "development"); err != nil {
+		t.Fatalf("second ensure running: %v", err)
+	}
+	if agentInstance.installs != 1 {
+		t.Fatalf("installs after reuse = %d, want 1", agentInstance.installs)
+	}
+}
+
+func TestLaunchForwardsOptionsToAgent(t *testing.T) {
+	manager, _, agentInstance := testManagerWithAgent(t)
+	if _, err := manager.Create(context.Background(), "development", "opencode", "podman", image.Debian); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	options := agent.LaunchOptions{WorkingDir: "/workspace/api", Args: []string{"run", "--model", "x"}, TTY: true}
+	if err := manager.Launch(context.Background(), "development", options); err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	if len(agentInstance.launches) != 1 {
+		t.Fatalf("launches = %v", agentInstance.launches)
+	}
+	if agentInstance.launches[0].WorkingDir != options.WorkingDir || !agentInstance.launches[0].TTY {
+		t.Fatalf("launch options = %+v", agentInstance.launches[0])
+	}
+	if strings.Join(agentInstance.launches[0].Args, " ") != "run --model x" {
+		t.Fatalf("launch args = %v", agentInstance.launches[0].Args)
 	}
 }
 

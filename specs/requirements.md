@@ -87,7 +87,7 @@ Verified by I-01…I-06, I-11.
 - WHEN OpenCode is launched, THE SYSTEM SHALL use the requested working directory and forward arguments and terminal I/O.
 - WHEN authentication is configured, THE SYSTEM SHALL require a deliberate in-environment mechanism and SHALL NOT copy host credentials automatically.
 
-Verified by I-06; authentication mechanism is open question Q-04.
+Verified by I-06; authentication mechanism is recorded in ADR-0003 (in-sandbox login only).
 
 ### R-10 — Lifecycle flow
 

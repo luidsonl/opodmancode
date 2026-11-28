@@ -35,3 +35,4 @@ Requirements / design elements / tests affected.
 | --- | --- | --- | --- |
 | [ADR-0001](0001-adapter-declared-compatibility.md) | Adapter-declared compatibility | Q-05 | Accepted |
 | [ADR-0002](0002-v1-base-images.md) | v1 base images | Q-03 | Accepted |
+| [ADR-0003](0003-in-sandbox-auth.md) | In-sandbox OpenCode authentication | Q-04 | Accepted |

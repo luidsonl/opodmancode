@@ -5,6 +5,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"io"
 
 	"opodmancode/internal/sandbox"
 )
@@ -20,6 +21,9 @@ type LaunchOptions struct {
 	WorkingDir string
 	Args       []string
 	TTY        bool
+	Stdin      io.Reader
+	Stdout     io.Writer
+	Stderr     io.Writer
 }
 
 // Capabilities declares which providers and images an agent can support.
