@@ -6,6 +6,7 @@ Greenfield Go CLI for persistent, isolated dev environments that run AI coding a
 
 - Before coding, read requirements (what/why), design (how), and tasks (order). Work one task at a time in dependency order; do not start a task whose dependencies or `SDD.md` §8 questions are unresolved.
 - Requirements use EARS (`WHEN ... THE SYSTEM SHALL ...`); keep implementation detail in `SDD.md`/`tasks.md`. A task is done only when its done condition and verification ids pass.
+- Add automated unit tests with each task wherever behavior is testable without Podman; justify in the task report when a test is not practical.
 - If code diverges from a spec, update the owning artifact in the same change. Record hard-to-reverse choices as ADRs in `docs/adr/`; never edit an accepted ADR.
 
 ## OpenCode harness
@@ -18,10 +19,11 @@ Greenfield Go CLI for persistent, isolated dev environments that run AI coding a
 - Core packages depend on `Agent` and `SandboxProvider` interfaces only. OpenCode/Podman specifics belong in `internal/agent/opencode` and `internal/sandbox/podman`, wired via registries. Adding a new agent or provider must not change environment lifecycle logic.
 - An environment is an independent, persistent workspace with its own id, agent, provider, mounts, network rules and sandbox id — not a language/profile, and not implicitly OpenCode+Podman. Different environments may use different combinations later.
 - Do not implement speculative integrations (Docker, Claude Code, Codex, Hermes) or claim combinations are supported before an adapter exists. Keep interfaces small; no abstractions for hypothetical features.
-- Base image / distro (Debian, Arch, Ubuntu, Alpine, etc.) is a validated, per-environment sandbox setting. Never hardcode one distro or assume one libc/package manager in core; distro-specific install/config steps belong in the agent adapter.
+- Base image / distro is a validated, per-environment sandbox setting. v1 supports `debian:12-slim` (default) and `alpine:3.20` (ADR-0002). Never hardcode one distro or assume one libc/package manager in core; distro-specific install/config steps belong in the agent adapter.
 
 ## Runtime behavior
 
+- Detect installed runtimes with Podman preferred. Docker detection is diagnostic only: report it as unsupported and never fall back to it in v1.
 - One managed, persistent Podman container per environment. Resolve env → load config → check provider → create if absent / start if stopped / reuse if running → ensure agent → execute. Never use disposable containers (`--rm`) for normal runs.
 - Never silently recreate a container or discard writable-layer state. Mount or base-image changes can require recreation: use an explicit consent + tested migration path; external bind data is separate from container state.
 - Only manage containers positively identified as ours via labels (`app=opodmancode`, `managed-by=opodmancode`, `environment-id=...`). Never stop/modify/remove unrelated containers.

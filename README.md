@@ -2,7 +2,7 @@
 
 A modular Go CLI for managing persistent, isolated development environments in which AI coding agents run.
 
-**Status: design phase.** No CLI is implemented yet. Work is organized as a spec-driven development (SDD) loop: requirements → design → tasks → implementation.
+**Status: implementation started.** The CLI foundation exists; sandbox behavior is not implemented yet. Work follows a spec-driven development (SDD) loop: requirements → design → tasks → implementation.
 
 ## Documentation
 
@@ -18,13 +18,14 @@ A modular Go CLI for managing persistent, isolated development environments in w
 ## What v1 will provide
 
 - One CLI for environment lifecycle, launch, shell, exec, mount authorization, and network rules.
-- Persistent environments with independently selected agent, sandbox provider, and base image.
+- Persistent environments with independently selected agent, sandbox provider, and base image (`debian:12-slim` default, `alpine:3.20` alternative).
 - OpenCode as the initial agent and Podman as the initial provider.
 - Explicit host-directory authorization and environment-specific network rules.
+- Runtime detection that prefers Podman and reports Docker as unsupported without falling back to it.
 - Least-privilege defaults: no automatic credential sharing, no disposable containers, no unowned containers.
 
 The central goal is a modular environment manager, not a wrapper around OpenCode or Podman.
 
 ## Development
 
-Implementation follows the phases in [`SDD.md`](SDD.md) §9 and the ordered tasks in [`specs/tasks.md`](specs/tasks.md). In OpenCode, the default `sdd` agent enforces that flow; use `/sdd.status`, `/sdd.task <id>`, and `/sdd.review`. There is no Go module or runnable command yet. Unit tests must not require Podman; Podman integration tests will be separate and gated. When behavior changes, update the owning artifact in the same change.
+Implementation follows the phases in [`SDD.md`](SDD.md) §9 and the ordered tasks in [`specs/tasks.md`](specs/tasks.md). In OpenCode, the default `sdd` agent enforces that flow; use `/sdd.status`, `/sdd.task <id>`, and `/sdd.review`. A Go module, Cobra root command, and runtime detector now exist; sandbox behavior is still pending. Unit tests do not require Podman, and GitHub Actions runs them on push/PR. Podman integration tests will be separate and gated. When behavior changes, update the owning artifact in the same change.

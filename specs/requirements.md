@@ -163,9 +163,17 @@ Verified by U-01…U-10 and I-01…I-12.
 
 ### R-19 — Selectable base images
 
-- WHEN an environment is created, THE SYSTEM SHALL allow selecting a supported base image such as Debian, Arch, Ubuntu, or Alpine.
+- WHEN an environment is created, THE SYSTEM SHALL allow selecting a supported base image from the validated set defined in ADR-0002 (Debian default or Alpine in v1).
 - WHEN an image is selected, THE SYSTEM SHALL validate it against the supported set and pin a concrete tag or digest.
 - WHEN an agent is installed, THE SYSTEM SHALL handle distribution-specific package/runtime differences inside the agent adapter.
 - WHEN an image changes on an existing environment, THE SYSTEM SHALL follow R-11.
 
-Verified by U-06; supported set/default are open question Q-03.
+Verified by U-06; supported set/default are recorded in ADR-0002.
+
+### R-20 — Runtime detection
+
+- WHEN provider availability is checked, THE SYSTEM SHALL detect Podman first.
+- WHEN Docker is installed, THE SYSTEM SHALL detect and report it as an unsupported diagnostic only.
+- WHEN Podman is missing, THE SYSTEM SHALL fail with actionable guidance and SHALL NOT silently fall back to Docker.
+
+Verified by U-11.

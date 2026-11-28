@@ -29,4 +29,9 @@ What becomes easier, what becomes harder, and how compliance is verified.
 Requirements / design elements / tests affected.
 ```
 
-No ADRs accepted yet.
+## Accepted decisions
+
+| ADR | Decision | Question | Status |
+| --- | --- | --- | --- |
+| [ADR-0001](0001-adapter-declared-compatibility.md) | Adapter-declared compatibility | Q-05 | Accepted |
+| [ADR-0002](0002-v1-base-images.md) | v1 base images | Q-03 | Accepted |

@@ -5,20 +5,22 @@
 | Status | Draft — not started |
 | Role in SDD | **Ordered work** artifact. Requirements: `requirements.md`. Design: `SDD.md`. |
 
-Rules: one task at a time, in dependency order; `[x]` only when the done condition and verification ids pass; update the owning artifact in the same change; write an ADR before treating an SDD §8 question as decided; append follow-up tasks instead of silently widening scope. Requirement ids reference `requirements.md`; U/I ids reference `SDD.md` §10.
+Rules: one task at a time, in dependency order; add unit tests when behavior is testable without Podman; `[x]` only when the done condition and verification ids pass; update the owning artifact in the same change; write an ADR before treating an SDD §8 question as decided; append follow-up tasks instead of silently widening scope. Requirement ids reference `requirements.md`; U/I ids reference `SDD.md` §10.
 
 ## Phase 0 — Resolve blocking questions
 
-- [ ] T-00 Resolve Q-03 (supported base images + default), Q-05 (compatibility model), Q-04 (in-sandbox auth), Q-02 (migration strategy), Q-01 (network enforcement) as needed by their phase. **Done:** ADRs exist or questions are explicitly deferred with rationale; affected artifacts updated.
+- [ ] T-00 Resolve Q-03 (supported base images + default), Q-05 (compatibility model), Q-04 (in-sandbox auth), Q-02 (migration strategy), Q-01 (network enforcement) as needed by their phase. **Progress:** Q-05 answered in ADR-0001; Q-03 answered in ADR-0002. **Done:** remaining questions have ADRs or explicit deferrals; affected artifacts updated.
 
 ## Phase 1 — Foundation (depends on T-00 for Q-03/Q-05)
 
-- [ ] T-01 Initialize Go module and Cobra root command. Refs R-05. **Done:** `go build ./...` succeeds; U-10 passes.
-- [ ] T-02 Implement versioned global config load/write/validate with unknown-field preservation. Refs R-06, R-14. **Done:** U-01, U-03 pass.
+- [x] T-01 Initialize Go module and Cobra root command. Refs R-05. **Done:** `go build ./...` and `go test ./...` pass; U-10 covers root parsing.
+- [ ] T-01A Add GitHub Actions unit-test workflow using `go-version-file: go.mod`. Refs R-18. Depends on T-01. **Progress:** workflow added and YAML validated. **Done:** push/PR run `go test ./...` with no Podman dependency; integration tests stay gated.
+- [x] T-01B Implement runtime detection module: probe Podman first, report Docker as unsupported, no fallback. Refs R-20. Depends on T-01. **Done:** U-11 passes with injected probes, without Podman or Docker.
+- [x] T-02 Implement versioned global config load/write/validate with unknown-field preservation. Refs R-06, R-14. **Done:** U-01 (round trip, version mismatch, unknown fields) and U-03 (active selection) pass.
 - [ ] T-03 Define `Agent`, `SandboxProvider`, and supporting types in core packages. Refs R-01, R-07, R-09. **Done:** U-04 passes; no adapter imports in core.
 - [ ] T-04 Implement agent and sandbox registries with compatibility checks. Refs R-01, R-16. **Done:** U-04, U-05 pass.
 - [ ] T-05 Implement first-run wizard and `init`, registering OpenCode/Podman only. Refs R-04, R-19. **Done:** U-06, U-10 pass; unsupported options are not shown.
-- [ ] T-06 Add base-image supported set with pinned tags/digests and documented default. Refs R-19. **Done:** Q-03 ADR linked; U-06 passes.
+- [ ] T-06 Add base-image supported set with pinned tags/digests and documented default. Refs R-19. **Done:** ADR-0002 linked; U-06 passes.
 
 ## Phase 2 — Environments (depends on Phase 1)
 

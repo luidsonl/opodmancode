@@ -8,7 +8,7 @@
 | --- | --- |
 | Document ID | SDD-OC-001 |
 | Design subject | Opodman Code CLI |
-| Version | 0.4 |
+| Version | 0.7 |
 | Status | Draft — pre-implementation |
 | Date of issue | 2026-11-28 |
 | Audience | Implementers, testers, maintainers, adapter authors, security reviewer |
@@ -24,6 +24,9 @@
 | 0.2 | 2026-11-28 | Reorganised to IEEE 1016 viewpoint/view structure; added base-image selection, rationale, traceability, and acceptance criteria. |
 | 0.3 | 2026-11-28 | Positioned as design artifact in the agentic spec-driven workflow; added requirements, tasks, and ADR artifacts. |
 | 0.4 | 2026-11-28 | Removed duplicated metadata and planning tables; added OpenCode harness references. |
+| 0.5 | 2026-11-28 | Closed Q-05 with ADR-0001: adapter-declared compatibility. |
+| 0.6 | 2026-11-28 | Closed Q-03 with ADR-0002: Debian default plus Alpine. |
+| 0.7 | 2026-11-28 | Added Podman-first runtime detection with Docker reported as unsupported. |
 
 ### Contents
 
@@ -173,6 +176,7 @@ Governs: Composition viewpoint. Addresses: DC-02.
 ```mermaid
 flowchart TB
   CMP01["CMP-01 cmd (Cobra)"] --> CMP02["CMP-02 app resolver"]
+  CMP01 --> CMP10["CMP-10 runtime detection"]
   CMP02 --> CMP03["CMP-03 environment"]
   CMP02 --> CMP04["CMP-04 config"]
   CMP02 --> CMP09["CMP-09 terminal"]
@@ -184,6 +188,7 @@ flowchart TB
   CMP08 --> IF03["IF-03 SandboxProvider interface"]
   CMP08 --> CMP05
   CMP08 --> CMP06
+  CMP08 --> CMP10
 ```
 
 | ID | Component | Responsibility | Realised as |
@@ -197,6 +202,7 @@ flowchart TB
 | CMP-07 | Agent side | Registry, Agent interface, OpenCode adapter | `internal/agent`, `internal/agent/opencode` |
 | CMP-08 | Sandbox side | Registry, SandboxProvider interface, Podman adapter | `internal/sandbox`, `internal/sandbox/podman` |
 | CMP-09 | Terminal | TTY detection, stdio forwarding, signal handling | `internal/terminal` |
+| CMP-10 | Runtime detection | Probe Podman first; report Docker as unsupported diagnostic | `internal/runtime` |
 
 ### 4.3 Logical view
 
@@ -244,20 +250,23 @@ type Agent interface {
 
 Registries are populated at the composition root: `agentRegistry.Register("opencode", opencode.New())`, `sandboxRegistry.Register("podman", podman.New())`. Capability checks (OS, runtime deps, writable config dir, TTY, network, privileges) live in adapters.
 
+Compatibility is adapter-declared (ADR-0001): adapters declare which agent/provider/image combinations they support, and the registry validates a requested combination before lifecycle actions. Core owns the validation flow, not the facts. Unsupported combinations fail explicitly without fallback.
+
 ### 4.4 Dependency view
 
 Governs: Dependency viewpoint. Addresses: DC-03. Row depends on column.
 
-| Depends on | CMP-01 | CMP-02 | CMP-03 | CMP-04 | CMP-05 | CMP-06 | CMP-07 | CMP-08 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| CMP-01 CLI | — | X | | | | | | |
-| CMP-02 App | | — | X | X | | | X | X |
-| CMP-03 Environment | | | — | X | X | X | X | X |
-| CMP-04 Config | | | | — | | | | |
-| CMP-05 Volumes | | | | X | — | | | |
-| CMP-06 Network | | | | X | | — | | |
-| CMP-07 Agent / OpenCode | | | | | | | — | X (via `Sandbox`) |
-| CMP-08 Sandbox / Podman | | | | | X | X | | — |
+| Depends on | CMP-01 | CMP-02 | CMP-03 | CMP-04 | CMP-05 | CMP-06 | CMP-07 | CMP-08 | CMP-10 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| CMP-01 CLI | — | X | | | | | | | X |
+| CMP-02 App | | — | X | X | | | X | X | |
+| CMP-03 Environment | | | — | X | X | X | X | X | |
+| CMP-04 Config | | | | — | | | | | |
+| CMP-05 Volumes | | | | X | — | | | | |
+| CMP-06 Network | | | | X | | — | | | |
+| CMP-07 Agent / OpenCode | | | | | | | — | X (via `Sandbox`) | |
+| CMP-08 Sandbox / Podman | | | | | X | X | | — | X |
+| CMP-10 Runtime detection | | | | | | | | | — |
 
 Cycles: none. Change impact: `IF-02`/`IF-03` changes touch the environment manager and both adapters; config schema changes require a migration and affect CMP-03/05/06. Core must not import `internal/agent/opencode` or `internal/sandbox/podman`; registration wires them in `cmd`.
 
@@ -306,7 +315,7 @@ Environment config:
 
 Validation on load and before writes: unsupported agent/provider/image, missing fields, invalid paths/ports/rules, duplicate ids, version mismatches. Unknown fields are preserved when discarding them could destroy future-version data. Config is typed, versioned, and extensible with agent/provider-specific sections.
 
-**Base images (ENT-02):** Debian, Arch, Ubuntu, Alpine, etc. Selection is a per-environment setting in setup and `env create --image alpine`. Keep an explicit supported set with pinned tags/digests; do not accept arbitrary image strings into core. Do not assume one libc, shell, or package manager: `apt`/`dpkg`, `pacman`, `apk`, and musl-vs-glibc handling belongs to the agent adapter. Changing an image follows §4.9 recreation rules.
+**Base images (ENT-02):** v1 supports `debian:12-slim` (default) and `alpine:3.20` (ADR-0002). Selection is a per-environment setting in setup and `env create --image alpine`. Keep an explicit supported set with pinned tags/digests; do not accept arbitrary image strings into core. Do not assume one libc, shell, or package manager: `apt`/`dpkg` and `apk`/musl handling belongs to the agent adapter. Changing an image follows §4.9 recreation rules.
 
 ### 4.6 Patterns use view
 
@@ -334,6 +343,7 @@ Governs: Interface viewpoint. Addresses: DC-01, DC-03, DC-09.
 | IF-05 | Podman CLI | External | CMP-08 | Lifecycle/exec argv, labels | Missing/unavailable Podman, exit codes | No `sh -c` |
 | IF-06 | Host filesystem | External | CMP-05 | Bind mounts, path canonicalization | Unauthorized path, symlink escape | Explicit authorization |
 | IF-07 | MCP / host services | External | CMP-06 | Outbound rules | Unauthorized destination | STDIO needs no port; HTTP/SSE do |
+| IF-08 | Runtime detection | CMP-10 | CMP-01, CMP-08 | Probe Podman first, detect Docker | Missing Podman; Docker unsupported diagnostic | No fallback; argv only |
 
 ```bash
 opodmancode init
@@ -460,10 +470,11 @@ Governs: Resource viewpoint. Addresses: DC-08.
 | DR-004 | One persistent container per environment | Disposable per command; one shared container | Preserves state and isolates envs; immutable config changes need migration. | DC-05, DC-08 | 4.9, 4.10 |
 | DR-005 | Per-environment canonicalized mount authorization | Global allowlist; implicit cwd mount | Least privilege; prevents cross-env leakage and symlink bypass. | DC-06 | 4.8, OV-01 |
 | DR-006 | Network rules require real enforcement | Config-only allowlist | Config is not a boundary; mechanism is an open question (§8). | DC-06 | 4.10, OV-01 |
-| DR-007 | Explicit supported base images with pinned tags | Arbitrary user image strings | Reproducible envs; distro-specific logic stays in adapter. Needs documented default. | DC-04, DC-08 | 4.5 |
+| DR-007 | Explicit supported base images with pinned tags | Arbitrary user image strings | Reproducible envs; distro-specific logic stays in adapter. v1 set/default in ADR-0002. | DC-04, DC-08 | 4.5 |
 | DR-008 | No plaintext secrets in config/logs | Store tokens for convenience | Prevents credential leakage; requires deliberate in-sandbox auth (§8). | DC-06 | 4.5, OV-01 |
 | DR-009 | Consent + tested migration for recreation | Silent recreate on config change | Protects installed state and user data; adds explicit UX step. | DC-05 | 4.9 |
 | DR-010 | Label-based ownership | Name matching; all containers | Prevents managing unrelated containers; labels must be checked positively. | DC-06 | 4.1, OV-01 |
+| DR-011 | Adapter-declared compatibility | Static matrix in core; deferred checks | New adapters stay additive; unsupported combinations fail before sandbox creation. | DC-02, DC-03 | 4.3, ADR-0001 |
 
 Assumptions: Podman CLI remains available on target hosts; a single developer/user owns the config directory; v1 runs locally. If these fail, revisit DR-002, DR-007, and DR-010.
 
@@ -502,10 +513,11 @@ Assumptions: Podman CLI remains available on target hosts; a single developer/us
 | R-13 | Network rules, enforcement, MCP transports | CMP-06, ENT-04, IF-07, DR-006 | 4.5, 4.10 | U-09, I-09 |
 | R-14 | Versioned, validated config; no secrets | CMP-04, ENT-01/02/06 | 4.5 | U-01 |
 | R-15 | `os/exec` argv, TTY, context, signals | IF-05, CMP-09, DR-002 | 4.8 | I-04, I-05 |
-| R-16 | Registries and compatibility checks | CMP-07/08, DR-003 | 4.3, 4.4 | U-04, U-05 |
+| R-16 | Registries and compatibility checks | CMP-07/08, DR-003, DR-011 | 4.3, 4.4 | U-04, U-05 |
 | R-17 | Actionable errors; explicit behavior | IF-01, §4.8 failure paths | 4.7, 4.8 | U-10 |
 | R-18 | Test strategy: unit w/o Podman, gated integration | §10 | 10 | U-01…U-10, I-01…I-12 |
-| R-19 | Selectable base images | ENT-02, DR-007 | 4.5 | U-06 |
+| R-19 | Selectable base images | ENT-02, DR-007, ADR-0002 | 4.5 | U-06 |
+| R-20 | Podman-first runtime detection; Docker diagnostic only | CMP-01/08/10, IF-08 | 4.2, 4.7 | U-11 |
 
 Untraced design elements: none. Unallocated requirements: none.
 
@@ -517,9 +529,9 @@ Each answered question moves into the affected section and is recorded as an ADR
 | --- | --- | --- | --- | --- |
 | Q-01 | Which outbound enforcement mechanism ships in v1, and what limitation is documented if filtering is incomplete? | Security reviewer | Phase 6 | Open |
 | Q-02 | Which container recreation/migration strategy is reliable enough to automate? | Design owner | Phases 3/5 | Open |
-| Q-03 | Which base images are supported and which is the documented default? | Design owner | Phase 1 | Open |
+| Q-03 | Which base images are supported and which is the documented default? | Project owner | Phase 1 | Answered — ADR-0002 |
 | Q-04 | How does a user configure agent authentication inside an environment without copying host credentials? | Security reviewer | Phase 4 | Open |
-| Q-05 | Are compatibility checks a static matrix or adapter-declared capabilities? | Maintainer | Phase 1 | Open |
+| Q-05 | Are compatibility checks a static matrix or adapter-declared capabilities? | Project owner | Phase 1 | Answered — ADR-0001 |
 
 ## 9. Implementation plan
 
@@ -543,6 +555,7 @@ Unit tests — no Podman required:
 | U-08 | Mount authorization |
 | U-09 | Network policy validation |
 | U-10 | CLI argument parsing, including wizard paths |
+| U-11 | Runtime detection: Podman preferred, Docker reported unsupported, no fallback |
 
 Podman integration tests — separate and gated:
 
@@ -571,7 +584,10 @@ Podman integration tests — separate and gated:
 - [ ] Per-environment network rules with documented, tested enforcement or explicit limitation. (U-09, I-09)
 - [ ] Validated, versioned config; actionable errors; no plaintext secrets. (U-01, code review)
 - [ ] Selectable supported base images with pinned tags. (U-06)
+- [ ] Podman is detected first; Docker is reported as unsupported and never used as a fallback. (U-11)
+- [ ] Unit tests accompany each task wherever behavior is testable without Podman, with justification for exceptions.
 - [ ] Full unit suite without Podman and gated integration suite as specified above.
+- [ ] GitHub Actions runs the unit suite on push/PR using `go-version-file: go.mod`; integration tests stay gated.
 - [ ] Installation and usage documentation in `README.md`.
 
 ## 11. Glossary and references
