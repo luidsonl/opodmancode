@@ -98,13 +98,17 @@ func envTestFactories(t *testing.T) (envFactories, *envFakeProvider) {
 	}
 
 	dir := filepath.Join(t.TempDir(), "environments")
-	factories := envFactories{manager: func() (*environment.Manager, error) {
-		return &environment.Manager{
-			Store:     environment.Store{Dir: dir},
-			Agents:    agents,
-			Providers: providers,
-		}, nil
-	}}
+	configPath := filepath.Join(filepath.Dir(dir), "config.json")
+	factories := envFactories{
+		configPath: func() (string, error) { return configPath, nil },
+		manager: func() (*environment.Manager, error) {
+			return &environment.Manager{
+				Store:     environment.Store{Dir: dir},
+				Agents:    agents,
+				Providers: providers,
+			}, nil
+		},
+	}
 	return factories, provider
 }
 
