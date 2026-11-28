@@ -159,7 +159,7 @@ Verified by U-10 and failure-path review in `SDD.md` §4.8.
 - WHEN unit tests run, THE SYSTEM SHALL require no Podman installation.
 - WHEN Podman integration tests run, THE SYSTEM SHALL gate them separately and cover persistence, reuse, mounts, ownership, and real network restrictions.
 
-Verified by U-01…U-10 and I-01…I-12.
+Verified by U-01…U-12 and I-01…I-13.
 
 ### R-19 — Selectable base images
 

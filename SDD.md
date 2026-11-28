@@ -278,11 +278,12 @@ Governs: Information viewpoint. Addresses: DC-04.
 | ID | Entity | Key attributes | Store | Classification | Retention |
 | --- | --- | --- | --- | --- | --- |
 | ENT-01 | Global config | `version`, `default_environment` | `~/.config/opodmancode/config.json` | User config | Until changed by user |
-| ENT-02 | Environment config | `id`, `name`, agent, sandbox/image, container name, mounts, network, state | `~/.config/opodmancode/environments/<name>.json` | User config | Until `env rm` |
+| ENT-02 | Environment config | `id`, `name`, agent, sandbox/image, container name, state volume, mounts, network, state | `~/.config/opodmancode/environments/<name>.json` | User config | Until `env rm` |
 | ENT-03 | Mount | canonical host, target, mode, environment id | Inside ENT-02 | Authorization record | With environment |
 | ENT-04 | Network rule | name, host, port, protocol, environment id | Inside ENT-02 | Policy record | With environment |
 | ENT-05 | Sandbox state | container id/name, labels, status | Podman runtime | Operational | With container |
 | ENT-06 | Secrets | none stored | Not applicable | Must never be persisted in config or logs | — |
+| ENT-07 | State volume | name, ownership labels, `/state` contents | Podman named volume | Persistent tool/agent state | Until `env rm` |
 
 Global config:
 
@@ -302,6 +303,7 @@ Environment config:
     "image": "localhost/opodmancode:latest",
     "container_name": "opodmancode-development"
   },
+  "state_volume": "opodmancode-stable-environment-id-state",
   "mounts": [
     { "host": "/home/user/projects/api", "target": "/workspace/api", "mode": "rw" }
   ],
@@ -315,6 +317,8 @@ Environment config:
 ```
 
 Validation on load and before writes: unsupported agent/provider/image, missing fields, invalid paths/ports/rules, duplicate ids, version mismatches. Unknown fields are preserved when discarding them could destroy future-version data. Config is typed, versioned, and extensible with agent/provider-specific sections.
+
+**State volume (ENT-07, ADR-0004):** every environment owns a labelled named volume mounted at `/state`. Agent binaries, configuration, credentials, caches, and user-installed tools live there; `HOME`, `XDG_*`, tool prefixes, and `PATH` point at volume-backed paths. The container writable layer holds only the core image plus minimal bootstrap prerequisites. Immutable changes recreate the container with the same volume behind explicit consent.
 
 **Base images (ENT-02):** v1 supports `debian:12-slim` (default) and `alpine:3.20` (ADR-0002). Selection is a per-environment setting in setup and `env create --image alpine`. Keep an explicit supported set with pinned tags/digests; do not accept arbitrary image strings into core. Do not assume one libc, shell, or package manager: `apt`/`dpkg` and `apk`/musl handling belongs to the agent adapter. Changing an image follows §4.9 recreation rules.
 
@@ -447,7 +451,7 @@ stateDiagram-v2
 
 Active environment selection is a separate state machine: `None → Selected` requires an existing env; `Selected → Other` via `env use` must not create/start/stop/restart sandboxes; removing the active env requires choosing another or explicitly clearing it; a stale active env is an error. `--env` is a per-command override and never mutates this state. No automatic switching or fallback.
 
-Persistence: installed packages, agent installation/config, user tools, environment modifications, and writable container layer survive stop/start. Mounts, base image, and other immutable settings cannot change in place. Recreation requires explicit consent and a tested migration (image commit + recreate, dedicated state volumes, or rebuild + restore); external bind data is tracked separately. Never claim state preservation without a passing test.
+Persistence: installed packages, agent installation/config, user tools, environment modifications, and writable container layer survive stop/start. Mounts, base image, and other immutable settings cannot change in place. Per ADR-0004, recreation requires explicit consent and reattaches the environment's labelled state volume at `/state`; `/state` and host bind data are preserved, while writable-layer data outside `/state` is listed as lost. Bootstrap prerequisites are recreated with the image. Never claim state preservation without a passing test.
 
 ### 4.10 Resource view
 
@@ -478,6 +482,7 @@ Governs: Resource viewpoint. Addresses: DC-08.
 | DR-009 | Consent + tested migration for recreation | Silent recreate on config change | Protects installed state and user data; adds explicit UX step. | DC-05 | 4.9 |
 | DR-010 | Label-based ownership | Name matching; all containers | Prevents managing unrelated containers; labels must be checked positively. | DC-06 | 4.1, OV-01 |
 | DR-011 | Adapter-declared compatibility | Static matrix in core; deferred checks | New adapters stay additive; unsupported combinations fail before sandbox creation. | DC-02, DC-03 | 4.3, ADR-0001 |
+| DR-012 | Per-environment state volume at `/state` | Commit + recreate; no recreation; runtime mount injection | Cheap, verifiable recreation with all tools and agent state preserved; only volume-backed state is guaranteed. | DC-05, DC-08 | 4.5, 4.9, ADR-0004 |
 
 Assumptions: Podman CLI remains available on target hosts; a single developer/user owns the config directory; v1 runs locally. If these fail, revisit DR-002, DR-007, and DR-010.
 
@@ -511,7 +516,7 @@ Assumptions: Podman CLI remains available on target hosts; a single developer/us
 | R-08 | Podman adapter: CLI, labels, rootless, ownership | CMP-08, IF-05, OV-02 | 4.2, 4.10 | I-01…I-06, I-11 |
 | R-09 | Agent contract; OpenCode installed in sandbox | IF-02, CMP-07, ADR-0003 | 4.3, 4.8 | I-06 |
 | R-10 | Lifecycle flow; no disposable containers | §4.8 flow, §4.9 states | 4.8, 4.9 | I-01, I-02, I-03 |
-| R-11 | Container recreation consent/migration | DR-009, §4.9 | 4.9, OV-02 | I-12 |
+| R-11 | Container recreation consent/migration | DR-009, DR-012, ADR-0004, §4.9 | 4.5, 4.9, OV-02 | U-12, I-12, I-13 |
 | R-12 | Explicit mounts, canonicalization, per-env auth | CMP-05, ENT-03, IF-06 | 4.5, 4.8 | U-07, U-08, I-07, I-08 |
 | R-13 | Network rules, enforcement, MCP transports | CMP-06, ENT-04, IF-07, DR-006 | 4.5, 4.10 | U-09, I-09 |
 | R-14 | Versioned, validated config; no secrets | CMP-04, ENT-01/02/06 | 4.5 | U-01 |
@@ -530,8 +535,8 @@ Each answered question moves into the affected section and is recorded as an ADR
 
 | ID | Question | Owner (role) | Needed before | Status |
 | --- | --- | --- | --- | --- |
-| Q-01 | Which outbound enforcement mechanism ships in v1, and what limitation is documented if filtering is incomplete? | Security reviewer | Phase 6 | Open |
-| Q-02 | Which container recreation/migration strategy is reliable enough to automate? | Design owner | Phases 3/5 | Open |
+| Q-01 | Which outbound enforcement mechanism ships in v1, and what limitation is documented if filtering is incomplete? | Security reviewer | Phase 6 | Open — explicitly deferred; no enforcement claims or T-18 work before an ADR |
+| Q-02 | Which container recreation/migration strategy is reliable enough to automate? | Design owner | Phases 3/5 | Answered — ADR-0004 |
 | Q-03 | Which base images are supported and which is the documented default? | Project owner | Phase 1 | Answered — ADR-0002 |
 | Q-04 | How does a user configure agent authentication inside an environment without copying host credentials? | Project owner | Phase 4 | Answered — ADR-0003 |
 | Q-05 | Are compatibility checks a static matrix or adapter-declared capabilities? | Project owner | Phase 1 | Answered — ADR-0001 |
@@ -559,6 +564,7 @@ Unit tests — no Podman required:
 | U-09 | Network policy validation |
 | U-10 | CLI argument parsing, including wizard paths |
 | U-11 | Runtime detection: Podman preferred, Docker reported unsupported, no fallback |
+| U-12 | State volume config validation/migration, ownership, and consent plan |
 
 Podman integration tests — separate and gated:
 
@@ -576,6 +582,7 @@ Podman integration tests — separate and gated:
 | I-10 | Stop/restart without losing persistent state |
 | I-11 | Prevent operations on unrelated containers |
 | I-12 | Handle recreation without silently losing data |
+| I-13 | State volume survives recreation; writable-layer loss is reported; unrelated containers untouched |
 
 ### 10.2 Acceptance checklist for v1
 
@@ -583,6 +590,7 @@ Podman integration tests — separate and gated:
 - [ ] Persistent, independently configured environments with active selection and per-command `--env`. (U-02, U-03, I-01…I-03)
 - [ ] One reused managed container per environment; shell and exec work. (I-03, I-04, I-05, I-11)
 - [ ] OpenCode installed/configured inside the sandbox and preserved across runs. (I-06, I-10)
+- [ ] Agent tools, credentials, and user tools live on the per-environment state volume; recreation preserves them with consent. (U-12, I-13)
 - [ ] Explicit, canonicalized, environment-specific mounts; unauthorized dirs rejected with guidance. (U-07, U-08, I-07, I-08)
 - [ ] Per-environment network rules with documented, tested enforcement or explicit limitation. (U-09, I-09)
 - [ ] Validated, versioned config; actionable errors; no plaintext secrets. (U-01, code review)

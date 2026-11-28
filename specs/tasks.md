@@ -9,7 +9,7 @@ Rules: one task at a time, in dependency order; add unit tests when behavior is 
 
 ## Phase 0 — Resolve blocking questions
 
-- [ ] T-00 Resolve Q-03 (supported base images + default), Q-05 (compatibility model), Q-04 (in-sandbox auth), Q-02 (migration strategy), Q-01 (network enforcement) as needed by their phase. **Progress:** Q-05 answered in ADR-0001; Q-03 answered in ADR-0002; Q-04 answered in ADR-0003. **Done:** remaining questions have ADRs or explicit deferrals; affected artifacts updated.
+- [x] T-00 Resolve Q-03 (supported base images + default), Q-05 (compatibility model), Q-04 (in-sandbox auth), Q-02 (migration strategy), Q-01 (network enforcement) as needed by their phase. **Done:** Q-05 ADR-0001; Q-03 ADR-0002; Q-04 ADR-0003; Q-02 ADR-0004 (state volume + consent-gated recreation; tools on `/state`, core image only in container); Q-01 explicitly deferred to Phase 6 in `SDD.md` §8. Affected artifacts updated.
 
 ## Phase 1 — Foundation (depends on T-00 for Q-03/Q-05)
 
@@ -26,23 +26,26 @@ Rules: one task at a time, in dependency order; add unit tests when behavior is 
 
 - [x] T-07 Implement environment model, per-environment JSON config, and lifecycle commands (`create`, `ls`, `inspect`, `start`, `stop`, `restart`, `rm`). Refs R-02, R-05. **Done:** U-02 passes: stable ids, per-env persistence, reuse without recreation, supported-only choices, consent-gated removal.
 - [x] T-08 Implement active environment selection, `--env` override, and list marker. Refs R-06. **Done:** U-03 passes: `env use` has no sandbox side effects, `--env` is one-command only, stale/missing active states error, active removal requires replacement or clear.
+- [ ] T-07A Add per-environment state volume to config schema with validation and v1→v2 migration. Refs R-02, R-11, R-14. Depends on T-07; Q-02 answered in ADR-0004. **Done:** U-12 passes: deterministic volume name/ownership validation, unknown fields preserved, v1 configs migrate without loss.
 
 ## Phase 3 — Podman integration (depends on Phase 2; T-00 for Q-02)
 
 - [x] T-09 Implement Podman availability/runtime checks and argv-based process execution with context and signal handling. Refs R-08, R-15. **Done:** U-11 covers availability; executor tests prove argv-only execution, context cancellation, and signal forwarding; no `sh -c` in product code.
 - [x] T-10 Implement labelled container creation, inspect, start, stop, restart, remove, exec, shell, and reuse. Refs R-02, R-08, R-10. **Done:** unit tests cover argv/labels/ownership; gated I-01…I-05 and I-11 Podman integration tests pass locally.
 - [x] T-11 Implement terminal/TTY forwarding and actionable provider errors. Refs R-15, R-17. **Done:** I-04, I-05 pass with gated Podman exec; unit tests cover auto/forced TTY, stdio forwarding, and provider-error context; §4.8 failure paths updated.
+- [ ] T-10A Implement labelled state volume lifecycle and attach it at sandbox creation. Refs R-02, R-08, R-11. Depends on T-07A. **Done:** U-12 passes: argv-only volume create/inspect/remove, ownership labels enforced, foreign volumes rejected, state mount present in `SandboxConfig`; gated I-13 proves persistence.
 
 ## Phase 4 — OpenCode integration (depends on Phase 3; Q-04 resolved in ADR-0003)
 
 - [x] T-12 Implement in-sandbox OpenCode install, verification, configure, version, and launch. Refs R-09. **Done:** I-06 passes with a real persistent container; unit tests cover Debian/Alpine install steps, skip-if-present, configure, version, argv/stdio launch, manager ensure/launch, and CLI launch forms.
 - [x] T-13 Implement deliberate in-environment auth guidance/mechanism. Refs R-09. **Done:** ADR-0003 linked; `auth` prints adapter-owned instructions and opens an interactive shell; unit tests prove no credential injection and no host credential paths.
+- [ ] T-12A Store OpenCode binary, config, credentials, caches, and user tool prefixes on `/state`; keep only core image + bootstrap prerequisites in the container layer. Refs R-09, R-11, R-19. Depends on T-10A. **Done:** U-12 passes: volume-backed paths in install/configure/launch/auth, `HOME`/`XDG_*`/tool prefixes point at `/state`, no user tools written to the writable layer; gated I-13 proves tools and credentials survive recreation.
 
 ## Phase 5 — Filesystem authorization (depends on Phase 3; T-00 for Q-02)
 
-- [ ] T-14 Implement canonicalization, symlink/traversal/overlap/conflict validation, and per-env mount authorization. Refs R-03, R-12. **Done:** U-07, U-08 pass.
-- [ ] T-15 Wire `volumes ls/add/rm` and cwd launch authorization guidance. Refs R-05, R-12. **Done:** I-07, I-08 pass; unauthorized dirs are not mounted.
-- [ ] T-16 Implement consent-gated recreation/migration strategy. Refs R-11, R-19. **Done:** Q-02 ADR linked; I-12 passes.
+- [ ] T-14 Implement canonicalization, symlink/traversal/overlap/conflict validation, and per-env mount authorization. Refs R-03, R-12. Depends on T-07A. **Done:** U-07, U-08 pass.
+- [ ] T-15 Wire `volumes ls/add/rm` and cwd launch authorization guidance. Refs R-05, R-12. Depends on T-14. **Done:** I-07, I-08 pass; unauthorized dirs are not mounted.
+- [ ] T-16 Implement consent-gated recreation that reattaches the state volume; enumerate preserved/lost data. Refs R-11, R-19. Depends on T-10A, T-12A, T-15. **Done:** ADR-0004 linked; U-12 and I-12/I-13 pass; declining leaves the container untouched.
 
 ## Phase 6 — Network restrictions (depends on Phase 3; T-00 for Q-01)
 
