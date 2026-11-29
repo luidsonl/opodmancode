@@ -3,173 +3,191 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"path/filepath"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
-	"opodmancode/internal/config"
 	"opodmancode/internal/environment"
-	"opodmancode/internal/image"
 )
-
-type envFactories struct {
-	manager    func() (*environment.Manager, error)
-	configPath func() (string, error)
-}
-
-func newEnvFactories() envFactories {
-	return envFactories{
-		configPath: config.DefaultPath,
-		manager: func() (*environment.Manager, error) {
-			agents, err := newAgentRegistry()
-			if err != nil {
-				return nil, err
-			}
-			providers, err := newProviderRegistry()
-			if err != nil {
-				return nil, err
-			}
-			dir, err := config.DefaultDir()
-			if err != nil {
-				return nil, err
-			}
-			return &environment.Manager{
-				Store:     environment.Store{Dir: filepath.Join(dir, "environments")},
-				Agents:    agents,
-				Providers: providers,
-			}, nil
-		},
-	}
-}
 
 func addEnvCommands(root *cobra.Command, factories envFactories) {
 	envCmd := &cobra.Command{
 		Use:   "env",
-		Short: "Manage persistent environments",
+		Short: "Manage persistent directory environments",
 	}
 
-	var agentName, providerName, imageName string
+	var createOptions creationOptions
 	createCmd := &cobra.Command{
-		Use:   "create NAME",
-		Short: "Create an environment and its persistent sandbox",
+		Use:   "create [CAMINHO]",
+		Short: "Create an environment for a directory and its persistent sandbox",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dir, err := resolveTargetDir(firstArg(args, "."))
+			if err != nil {
+				return err
+			}
+			global, _, err := loadGlobalConfig(factories)
+			if err != nil {
+				return err
+			}
+			options, err := createOptions.resolve(cmd, global.Defaults, cmd.InOrStdin(), cmd.OutOrStdout())
+			if err != nil {
+				return err
+			}
+			options.Directory = dir
+			manager, err := factories.manager()
+			if err != nil {
+				return err
+			}
+			cfg, err := manager.Create(cmd.Context(), options)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "created %s (id: %s, directory: %s, image: %s)\n",
+				cfg.Name, cfg.ID, cfg.Directory, cfg.Sandbox.Image)
+			return err
+		},
+	}
+	addCreationFlags(createCmd, &createOptions)
+	envCmd.AddCommand(createCmd)
+
+	envCmd.AddCommand(&cobra.Command{
+		Use:     "ls [CAMINHO]",
+		Aliases: []string{"list"},
+		Short:   "List all environments or those covering a directory",
+		Args:    cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			manager, err := factories.manager()
+			if err != nil {
+				return err
+			}
+			var views []environment.View
+			dir := ""
+			selectionDir := ""
+			if len(args) == 1 {
+				dir, err = resolveTargetDir(args[0])
+				if err != nil {
+					return err
+				}
+				selectionDir = dir
+				views, err = manager.ListForDirectory(cmd.Context(), dir)
+			} else {
+				views, err = manager.List(cmd.Context())
+				if err == nil {
+					if cwd, cwdErr := currentDirectory(); cwdErr == nil {
+						selectionDir = cwd
+					}
+				}
+			}
+			if err != nil {
+				return err
+			}
+			selected := ""
+			var selectionErr error
+			var ambiguous *environment.AmbiguousError
+			if selectionDir != "" {
+				global, _, err := loadGlobalConfig(factories)
+				if err != nil {
+					return err
+				}
+				resolver := &environment.Resolver{Store: manager.Store}
+				selection, err := resolver.Resolve(environmentOverride(cmd), selectionDir, global)
+				switch {
+				case err == nil:
+					selected = selection.Config.Name
+				case errors.As(err, &ambiguous):
+					// Listing remains useful; no environment is current until use.
+				case errors.Is(err, environment.ErrNoCandidate):
+					// The directory is simply not covered by any environment.
+				default:
+					selectionErr = err
+				}
+			}
+			writer := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
+			if _, err := fmt.Fprintln(writer, "NAME\tDIRECTORY\tWORKDIR\tAGENT\tPROVIDER\tIMAGE\tNETWORK\tSTATUS\tIN USE"); err != nil {
+				return err
+			}
+			for _, view := range views {
+				cfg := view.Config
+				workDir, err := cfg.WorkDir(cfg.Directory)
+				if err != nil {
+					return err
+				}
+				if dir != "" {
+					workDir, err = cfg.WorkDir(dir)
+					if err != nil {
+						return err
+					}
+				}
+				marker := ""
+				if cfg.Name == selected {
+					marker = "current"
+				}
+				if _, err := fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					cfg.Name, cfg.Directory, workDir, cfg.Agent.Type, cfg.Sandbox.Provider,
+					cfg.Sandbox.Image, cfg.Sandbox.Network, view.Info.Status, marker); err != nil {
+					return err
+				}
+			}
+			if err := writer.Flush(); err != nil {
+				return err
+			}
+			if ambiguous != nil {
+				if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "no current environment: %v\n", ambiguous); err != nil {
+					return err
+				}
+			}
+			return selectionErr
+		},
+	})
+
+	envCmd.AddCommand(&cobra.Command{
+		Use:   "use NAME [CAMINHO]",
+		Short: "Set the environment used by a directory without touching sandboxes",
+		Args:  cobra.RangeArgs(1, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dir, err := resolveTargetDir(firstArg(args[1:], "."))
+			if err != nil {
+				return err
+			}
+			manager, err := factories.manager()
+			if err != nil {
+				return err
+			}
+			cfg, err := manager.Get(args[0])
+			if err != nil {
+				return fmt.Errorf("environment %q: %w", args[0], err)
+			}
+			if !cfg.Covers(dir) {
+				return fmt.Errorf("environment %q is rooted at %s and does not cover %s", cfg.Name, cfg.Directory, dir)
+			}
+			global, _, err := loadGlobalConfig(factories)
+			if err != nil {
+				return err
+			}
+			if err := global.SetDirectoryEnvironment(dir, cfg.Name); err != nil {
+				return err
+			}
+			if err := saveGlobalConfig(factories, global); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "directory %s now uses %s\n", dir, cfg.Name)
+			return err
+		},
+	})
+
+	envCmd.AddCommand(&cobra.Command{
+		Use:   "inspect NAME",
+		Short: "Inspect an environment and its sandbox",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			manager, err := factories.manager()
 			if err != nil {
 				return err
 			}
-			cfg, err := manager.Create(cmd.Context(), args[0], agentName, providerName, imageName)
-			if err != nil {
-				return err
-			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "created %s (id: %s, image: %s)\n", cfg.Name, cfg.ID, cfg.Sandbox.Image)
-			return err
-		},
-	}
-	createCmd.Flags().StringVar(&agentName, "agent", "opencode", "agent identifier")
-	createCmd.Flags().StringVar(&providerName, "provider", "podman", "sandbox provider identifier")
-	createCmd.Flags().StringVar(&imageName, "image", image.Default(), "supported base image identifier")
-
-	envCmd.AddCommand(createCmd)
-	envCmd.AddCommand(&cobra.Command{
-		Use:   "ls",
-		Short: "List environments",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			manager, err := factories.manager()
-			if err != nil {
-				return err
-			}
-			views, err := manager.List(cmd.Context())
-			if err != nil {
-				return err
-			}
-			active := activeMarker(factories)
-			writer := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-			if _, err := fmt.Fprintln(writer, "NAME\tID\tAGENT\tPROVIDER\tIMAGE\tSTATUS"); err != nil {
-				return err
-			}
-			for _, view := range views {
-				marker := ""
-				if view.Config.Name == active {
-					marker = " (active)"
-				}
-				if _, err := fmt.Fprintf(writer, "%s%s\t%s\t%s\t%s\t%s\t%s\n",
-					view.Config.Name,
-					marker,
-					view.Config.ID,
-					view.Config.Agent.Type,
-					view.Config.Sandbox.Provider,
-					view.Config.Sandbox.Image,
-					view.Info.Status,
-				); err != nil {
-					return err
-				}
-			}
-			return writer.Flush()
-		},
-	})
-
-	envCmd.AddCommand(newLifecycleCommand(factories, "start", "Start an environment sandbox", func(m *environment.Manager, ctx context.Context, name string) error {
-		return m.Start(ctx, name)
-	}))
-	envCmd.AddCommand(newLifecycleCommand(factories, "stop", "Stop an environment sandbox", func(m *environment.Manager, ctx context.Context, name string) error {
-		return m.Stop(ctx, name)
-	}))
-	envCmd.AddCommand(newLifecycleCommand(factories, "restart", "Restart an environment sandbox", func(m *environment.Manager, ctx context.Context, name string) error {
-		return m.Restart(ctx, name)
-	}))
-
-	var recreateImage string
-	var recreateYes bool
-	recreateCmd := &cobra.Command{
-		Use:   "recreate [NAME]",
-		Short: "Recreate the sandbox with current immutable settings",
-		Args:  cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			name, err := resolveEnvironmentName(factories, cmd, args)
-			if err != nil {
-				return activeEnvironmentError(err)
-			}
-			manager, err := factories.manager()
-			if err != nil {
-				return err
-			}
-			plan, err := manager.Recreate(cmd.Context(), name, recreateImage, recreateYes)
-			if err != nil {
-				return err
-			}
-			if !recreateYes {
-				if _, err := fmt.Fprint(cmd.OutOrStdout(), plan.Summary()); err != nil {
-					return err
-				}
-				_, err = fmt.Fprintln(cmd.OutOrStdout(), "rerun with --yes to confirm recreation and writable-layer loss")
-				return err
-			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "recreated %s\n", name)
-			return err
-		},
-	}
-	recreateCmd.Flags().StringVar(&recreateImage, "image", "", "supported base image for the recreated sandbox")
-	recreateCmd.Flags().BoolVar(&recreateYes, "yes", false, "confirm recreation and writable-layer loss")
-	envCmd.AddCommand(recreateCmd)
-
-	envCmd.AddCommand(&cobra.Command{
-		Use:   "inspect [NAME]",
-		Short: "Inspect an environment and its sandbox",
-		Args:  cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			name, err := resolveEnvironmentName(factories, cmd, args)
-			if err != nil {
-				return activeEnvironmentError(err)
-			}
-			manager, err := factories.manager()
-			if err != nil {
-				return err
-			}
-			view, err := manager.Inspect(cmd.Context(), name)
+			view, err := manager.Inspect(cmd.Context(), args[0])
 			if err != nil {
 				return err
 			}
@@ -183,71 +201,74 @@ func addEnvCommands(root *cobra.Command, factories envFactories) {
 		},
 	})
 
-	var force, clearActive bool
-	var replacement string
+	envCmd.AddCommand(newLifecycleCommand(factories, "start", "Start an environment sandbox", func(m *environment.Manager, ctx context.Context, name string) error {
+		return m.Start(ctx, name)
+	}))
+	envCmd.AddCommand(newLifecycleCommand(factories, "stop", "Stop an environment sandbox", func(m *environment.Manager, ctx context.Context, name string) error {
+		return m.Stop(ctx, name)
+	}))
+	envCmd.AddCommand(newLifecycleCommand(factories, "restart", "Restart an environment sandbox", func(m *environment.Manager, ctx context.Context, name string) error {
+		return m.Restart(ctx, name)
+	}))
+
+	var force bool
 	removeCmd := &cobra.Command{
-		Use:   "rm [NAME]",
-		Short: "Remove an environment and its managed sandbox",
-		Args:  cobra.MaximumNArgs(1),
+		Use:     "rm NAME",
+		Aliases: []string{"remove"},
+		Short:   "Remove an environment's managed container and config only",
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			name, err := resolveEnvironmentName(factories, cmd, args)
-			if err != nil {
-				return activeEnvironmentError(err)
-			}
 			if !force {
-				return fmt.Errorf("removing %s destroys its sandbox state; rerun with --force to confirm", name)
+				return fmt.Errorf("removing %s destroys its container-local state; rerun with --force to confirm", args[0])
 			}
-
-			globalCfg, active, err := planActiveReplacement(factories, name, clearActive, replacement)
-			if err != nil {
-				return err
-			}
-
 			manager, err := factories.manager()
 			if err != nil {
 				return err
 			}
-			if err := manager.Remove(cmd.Context(), name); err != nil {
+			if err := manager.Remove(cmd.Context(), args[0]); err != nil {
 				return err
 			}
-			if globalCfg != nil && active == name {
-				if err := saveGlobalConfig(factories, globalCfg); err != nil {
+			global, exists, err := loadGlobalConfig(factories)
+			if err != nil {
+				return err
+			}
+			if exists && global.ClearEnvironmentReferences(args[0]) > 0 {
+				if err := saveGlobalConfig(factories, global); err != nil {
 					return err
 				}
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "removed %s\n", name)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "removed %s (host files untouched)\n", args[0])
 			return err
 		},
 	}
-	removeCmd.Flags().BoolVar(&force, "force", false, "confirm removal of persistent sandbox state")
-	removeCmd.Flags().BoolVar(&clearActive, "clear-active", false, "clear the global selection when removing the active environment")
-	removeCmd.Flags().StringVar(&replacement, "use", "", "select another existing environment after removal")
+	removeCmd.Flags().BoolVar(&force, "force", false, "confirm removal of the managed container")
 	envCmd.AddCommand(removeCmd)
-
-	addActiveEnvCommands(root, factories, envCmd)
 
 	root.AddCommand(envCmd)
 }
 
 func newLifecycleCommand(factories envFactories, use, short string, run func(*environment.Manager, context.Context, string) error) *cobra.Command {
 	return &cobra.Command{
-		Use:   use + " [NAME]",
+		Use:   use + " NAME",
 		Short: short,
-		Args:  cobra.MaximumNArgs(1),
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			name, err := resolveEnvironmentName(factories, cmd, args)
-			if err != nil {
-				return activeEnvironmentError(err)
-			}
 			manager, err := factories.manager()
 			if err != nil {
 				return err
 			}
-			if err := run(manager, cmd.Context(), name); err != nil {
+			if err := run(manager, cmd.Context(), args[0]); err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", use, name)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", use, args[0])
 			return err
 		},
 	}
+}
+
+func firstArg(args []string, fallback string) string {
+	if len(args) == 0 {
+		return fallback
+	}
+	return args[0]
 }

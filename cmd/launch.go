@@ -3,20 +3,20 @@ package cmd
 import (
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 
 	"github.com/spf13/cobra"
 
 	"opodmancode/internal/agent"
+	"opodmancode/internal/environment"
 	"opodmancode/internal/volumes"
 )
 
-// addLaunchCommand makes the root command accept the documented launch form:
-// `opodmancode .`, `opodmancode /path/to/project`, or the same with `--env`.
-// The directory must already be authorized for the selected environment; a
-// launch never adds a bind mount implicitly.
+// addLaunchCommand makes the root command the directory launcher:
+// `opodmancode .`, `opodmancode /path`, or the same with `--env`/creation flags.
 func addLaunchCommand(root *cobra.Command, factories envFactories) {
+	var creation creationOptions
+	addCreationFlags(root, &creation)
+
 	root.Args = cobra.ArbitraryArgs
 	root.RunE = func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
@@ -25,62 +25,72 @@ func addLaunchCommand(root *cobra.Command, factories envFactories) {
 		if len(args) > 1 {
 			return errors.New("expected at most one launch path; use `exec NAME -- COMMAND` to pass arguments")
 		}
-
-		hostPath, err := launchHostPath(args[0])
+		dir, err := resolveTargetDir(args[0])
 		if err != nil {
 			return err
 		}
-		name, err := resolveEnvironmentName(factories, cmd, nil)
+		global, _, err := loadGlobalConfig(factories)
 		if err != nil {
-			return activeEnvironmentError(err)
+			return err
 		}
 		manager, err := factories.manager()
 		if err != nil {
 			return err
 		}
-		mount, err := manager.ResolveMount(name, hostPath)
-		if err != nil {
-			return launchAuthorizationError(err, hostPath, cmd)
+		resolver := &environment.Resolver{Store: manager.Store}
+		override := environmentOverride(cmd)
+		selection, err := resolver.Resolve(override, dir, global)
+		recordSelection := false
+		if errors.Is(err, environment.ErrNoCandidate) {
+			options, err := creation.resolve(cmd, global.Defaults, cmd.InOrStdin(), cmd.OutOrStdout())
+			if err != nil {
+				return err
+			}
+			options.Directory = dir
+			cfg, err := manager.Create(cmd.Context(), options)
+			if err != nil {
+				return err
+			}
+			selection = environment.Selection{Config: cfg, WorkDir: volumes.WorkspaceRoot, Source: "created for this directory"}
+			recordSelection = true
+		} else if err != nil {
+			return err
+		} else if override == "" {
+			recordSelection = true
 		}
+
 		tty, err := ttyFor(cmd, cmd.InOrStdin())
 		if err != nil {
 			return err
 		}
-		if err := manager.Launch(cmd.Context(), name, agent.LaunchOptions{
-			WorkingDir: mount.Target,
+		if err := manager.Launch(cmd.Context(), selection.Config.Name, agent.LaunchOptions{
+			WorkingDir: selection.WorkDir,
 			TTY:        tty,
 			Stdin:      cmd.InOrStdin(),
 			Stdout:     cmd.OutOrStdout(),
 			Stderr:     cmd.ErrOrStderr(),
 		}); err != nil {
-			return fmt.Errorf("launch environment %q: %w", name, err)
+			return fmt.Errorf("launch environment %q: %w", selection.Config.Name, err)
+		}
+		if recordSelection {
+			if err := global.SetDirectoryEnvironment(dir, selection.Config.Name); err != nil {
+				return err
+			}
+			if err := saveGlobalConfig(factories, global); err != nil {
+				return err
+			}
 		}
 		return nil
 	}
 }
 
-func launchHostPath(value string) (string, error) {
-	if value == "." {
-		current, err := os.Getwd()
-		if err != nil {
-			return "", fmt.Errorf("resolve current directory: %w", err)
-		}
-		return current, nil
+func resolveTargetDir(value string) (string, error) {
+	if value == "" {
+		value = "."
 	}
-	if !filepath.IsAbs(value) {
-		return "", fmt.Errorf("launch path %q must be `.` or an absolute path; authorize host directories with `opodmancode volumes add PATH`", value)
+	dir, err := volumes.Resolve(value)
+	if err != nil {
+		return "", fmt.Errorf("resolve directory %q: %w", value, err)
 	}
-	return value, nil
-}
-
-func launchAuthorizationError(err error, hostPath string, cmd *cobra.Command) error {
-	if !errors.Is(err, volumes.ErrUnauthorized) {
-		return fmt.Errorf("resolve launch directory %q: %w", hostPath, err)
-	}
-	override, _ := cmd.Root().PersistentFlags().GetString("env")
-	scope := ""
-	if override != "" {
-		scope = " --env " + override
-	}
-	return fmt.Errorf("directory %q is not authorized; run `opodmancode volumes add %q%s` first: %w", hostPath, hostPath, scope, err)
+	return dir, nil
 }

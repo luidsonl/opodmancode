@@ -42,25 +42,11 @@ func (c Capabilities) SupportsImage(image string) bool {
 	return contains(c.Images, image)
 }
 
-// AuthGuide is an optional capability for agents that support deliberate
-// in-sandbox authentication. It lets the CLI print adapter-owned guidance
-// without learning agent-specific commands or credential locations.
-type AuthGuide interface {
-	AuthInstructions() []string
-}
-
-// StateEnv is an optional capability for agents that keep their state on a
-// persistent volume. The returned variables must be passed to every command or
-// shell started for the environment so tools write to volume-backed paths.
-type StateEnv interface {
+// EnvProvider is an optional capability for agents that need specific process
+// environment variables. The returned values are passed to every command or
+// shell started for the environment.
+type EnvProvider interface {
 	Environment() []string
-}
-
-// PackageInstaller is an optional capability for agents that can apply a
-// declarative package manifest inside a sandbox. Core never interprets package
-// names; the adapter owns distro-specific install commands.
-type PackageInstaller interface {
-	EnsurePackages(ctx context.Context, target sandbox.Sandbox, packages []string) error
 }
 
 // Agent installs, configures, and launches an agent inside a sandbox.

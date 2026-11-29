@@ -19,21 +19,15 @@ import (
 	"opodmancode/internal/volumes"
 )
 
-// Version is the environment config schema version written by v1. Version 1
-// configs are migrated on load; other versions are rejected.
-const Version = 2
-
-// legacyVersion is the schema version written before state volumes existed.
-const legacyVersion = 1
-
-const (
-	MountModeReadWrite = "rw"
-	MountModeReadOnly  = "ro"
-)
+// Version is the environment config schema written by v1. State-volume configs
+// are legacy and are skipped rather than migrated.
+const Version = 3
 
 var (
 	// ErrNotFound means the named environment config does not exist.
 	ErrNotFound = errors.New("environment not found")
+	// ErrLegacy means the file uses the superseded state-volume schema.
+	ErrLegacy = errors.New("legacy state-volume environment")
 	// ErrDuplicateID means a stable id is already used by another environment.
 	ErrDuplicateID = errors.New("duplicate environment id")
 )
@@ -49,25 +43,27 @@ type SandboxConfig struct {
 	Provider      string `json:"provider"`
 	Image         string `json:"image"`
 	ContainerName string `json:"container_name"`
+	Network       string `json:"network"`
 }
 
-// Config is a versioned per-environment configuration file. v1 has no network
-// rule model; a legacy `network` field is preserved as an unknown field.
+// Config is a versioned per-environment configuration file. It is the canonical
+// record of the directory the environment can access, its name, and its
+// creation metadata.
 type Config struct {
-	Version     int             `json:"version"`
-	ID          string          `json:"id"`
-	Name        string          `json:"name"`
-	Agent       AgentConfig     `json:"agent"`
-	Sandbox     SandboxConfig   `json:"sandbox"`
-	StateVolume string          `json:"state_volume"`
-	Packages    []string        `json:"packages,omitempty"`
-	Mounts      []sandbox.Mount `json:"mounts,omitempty"`
+	Version   int           `json:"version"`
+	ID        string        `json:"id"`
+	Name      string        `json:"name"`
+	Directory string        `json:"directory"`
+	Mount     sandbox.Mount `json:"mount"`
+	Agent     AgentConfig   `json:"agent"`
+	Sandbox   SandboxConfig `json:"sandbox"`
 
+	legacy  bool
 	unknown map[string]json.RawMessage
 }
 
-// New builds a validated config with a stable random id.
-func New(name, agentName, providerName, imageName string) (*Config, error) {
+// New builds a validated config with a stable random id and one /workspace bind.
+func New(name, directory, agentName, providerName, imageName, networkMode string) (*Config, error) {
 	id, err := newID()
 	if err != nil {
 		return nil, err
@@ -75,17 +71,21 @@ func New(name, agentName, providerName, imageName string) (*Config, error) {
 	if imageName == "" {
 		imageName = image.Default()
 	}
-
+	if networkMode == "" {
+		networkMode = "default"
+	}
 	cfg := &Config{
-		Version:     Version,
-		ID:          id,
-		Name:        name,
-		Agent:       AgentConfig{Type: agentName, Version: "latest"},
-		StateVolume: StateVolumeName(id),
+		Version:   Version,
+		ID:        id,
+		Name:      name,
+		Directory: directory,
+		Mount:     volumes.NewMount(directory),
+		Agent:     AgentConfig{Type: agentName, Version: "latest"},
 		Sandbox: SandboxConfig{
 			Provider:      providerName,
 			Image:         imageName,
 			ContainerName: ContainerName(name),
+			Network:       networkMode,
 		},
 	}
 	if err := cfg.Validate(); err != nil {
@@ -99,52 +99,72 @@ func ContainerName(name string) string {
 	return "opodmancode-" + name
 }
 
-// StateVolumeName returns the deterministic owned volume name for an env id.
-func StateVolumeName(id string) string {
-	return "opodmancode-" + id + "-state"
-}
-
-// Labels are the positive ownership markers applied at creation and checked
-// before later lifecycle actions.
+// Labels mirror the environment identity and metadata onto the managed
+// container for ownership checks and inspection.
 func (c Config) Labels() map[string]string {
+	mounts, err := json.Marshal([]sandbox.Mount{c.Mount})
+	if err != nil {
+		mounts = []byte("[]")
+	}
 	return map[string]string{
 		"app":              "opodmancode",
 		"managed-by":       "opodmancode",
 		"environment-id":   c.ID,
 		"environment-name": c.Name,
 		"version":          fmt.Sprintf("%d", c.Version),
+		"directory":        c.Directory,
+		"workspace":        volumes.WorkspaceRoot,
+		"mounts":           string(mounts),
+		"agent":            c.Agent.Type,
+		"provider":         c.Sandbox.Provider,
 		"image":            c.Sandbox.Image,
-		"state-volume":     c.StateVolume,
+		"network":          c.Sandbox.Network,
 	}
 }
 
 // SandboxConfig converts the environment settings into provider-neutral input.
 func (c Config) SandboxConfig() sandbox.Config {
 	return sandbox.Config{
-		Name:        c.Sandbox.ContainerName,
-		Image:       c.Sandbox.Image,
-		Labels:      c.Labels(),
-		StateVolume: c.StateVolume,
-		Mounts:      append([]sandbox.Mount(nil), c.Mounts...),
+		Name:    c.Sandbox.ContainerName,
+		Image:   c.Sandbox.Image,
+		Labels:  c.Labels(),
+		Mounts:  []sandbox.Mount{c.Mount},
+		Network: c.Sandbox.Network,
 	}
 }
 
-// Validate checks schema version, identifiers, and basic policy values.
+// Covers reports whether this environment can be used from target.
+func (c Config) Covers(target string) bool {
+	return volumes.Covers(c.Directory, target)
+}
+
+// WorkDir maps target into this environment's /workspace mount.
+func (c Config) WorkDir(target string) (string, error) {
+	return volumes.WorkDir(c.Directory, target)
+}
+
+// Validate checks schema version, identifiers, directory, mount, and metadata.
 func (c Config) Validate() error {
+	if c.legacy {
+		return fmt.Errorf("%w: %s", ErrLegacy, c.Name)
+	}
 	if c.Version != Version {
 		return fmt.Errorf("unsupported environment config version: got %d, want %d", c.Version, Version)
 	}
-	if err := config.ValidateName("name", c.Name); err != nil {
-		return err
+	if err := config.ValidateEnvironmentName(c.Name); err != nil {
+		return fmt.Errorf("name: %w", err)
 	}
 	if err := config.ValidateName("id", c.ID); err != nil {
 		return err
 	}
-	if err := config.ValidateName("state_volume", c.StateVolume); err != nil {
+	if err := volumes.ValidateStoredDirectory(c.Directory); err != nil {
+		return fmt.Errorf("directory: %w", err)
+	}
+	if err := volumes.ValidateMount(c.Mount); err != nil {
 		return err
 	}
-	if want := StateVolumeName(c.ID); c.StateVolume != want {
-		return fmt.Errorf("state volume %q does not match environment id (want %s)", c.StateVolume, want)
+	if c.Mount.Host != c.Directory {
+		return fmt.Errorf("mount host %q does not match environment directory %q", c.Mount.Host, c.Directory)
 	}
 	if err := config.ValidateName("agent.type", c.Agent.Type); err != nil {
 		return err
@@ -155,30 +175,13 @@ func (c Config) Validate() error {
 	if err := config.ValidateName("sandbox.container_name", c.Sandbox.ContainerName); err != nil {
 		return err
 	}
+	if want := ContainerName(c.Name); c.Sandbox.ContainerName != want {
+		return fmt.Errorf("container name %q does not match environment name (want %s)", c.Sandbox.ContainerName, want)
+	}
 	if err := image.Validate(c.Sandbox.Image); err != nil {
 		return err
 	}
-	seenPackages := make(map[string]bool, len(c.Packages))
-	for _, pkg := range c.Packages {
-		if err := config.ValidateName("package", pkg); err != nil {
-			return err
-		}
-		if strings.HasPrefix(pkg, "-") {
-			return fmt.Errorf("package %q must not start with a dash", pkg)
-		}
-		for _, r := range pkg {
-			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
-				(r >= '0' && r <= '9') || strings.ContainsRune("._+-", r) {
-				continue
-			}
-			return fmt.Errorf("package %q contains invalid characters", pkg)
-		}
-		if seenPackages[pkg] {
-			return fmt.Errorf("duplicate package %q", pkg)
-		}
-		seenPackages[pkg] = true
-	}
-	return volumes.ValidateStored(c.Mounts)
+	return config.ValidateNetwork(c.Sandbox.Network)
 }
 
 // UnknownFields returns preserved fields from a future config version.
@@ -201,25 +204,20 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return err
 	}
-
 	*c = Config(decoded)
-	// Version 1 configs predate state volumes. Migrate them deterministically
-	// from the stable id; no other schema version is accepted.
-	if c.Version == legacyVersion {
-		c.Version = Version
-		if c.StateVolume == "" {
-			c.StateVolume = StateVolumeName(c.ID)
-		}
-	}
+
 	c.unknown = make(map[string]json.RawMessage)
 	known := map[string]bool{
-		"version": true, "id": true, "name": true, "agent": true,
-		"sandbox": true, "state_volume": true, "packages": true, "mounts": true,
+		"version": true, "id": true, "name": true, "directory": true,
+		"mount": true, "agent": true, "sandbox": true,
 	}
 	for key, value := range raw {
 		if !known[key] {
 			c.unknown[key] = value
 		}
+	}
+	if decoded.Version != Version {
+		c.legacy = true
 	}
 	return nil
 }
@@ -230,7 +228,6 @@ func (c Config) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &fields); err != nil {
 		return nil, err
@@ -256,7 +253,7 @@ type Store struct {
 
 // Path returns the config file path for an environment name.
 func (s Store) Path(name string) (string, error) {
-	if err := config.ValidateName("environment", name); err != nil {
+	if err := config.ValidateEnvironmentName(name); err != nil {
 		return "", err
 	}
 	return filepath.Join(s.Dir, name+".json"), nil
@@ -339,7 +336,8 @@ func (s Store) Save(cfg *Config) error {
 	return nil
 }
 
-// List returns all environment configs in stable name order.
+// List returns all active environment configs in stable name order. Legacy
+// state-volume configs are skipped rather than silently migrated.
 func (s Store) List() ([]*Config, error) {
 	entries, err := os.ReadDir(s.Dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -356,6 +354,9 @@ func (s Store) List() ([]*Config, error) {
 		}
 		name := strings.TrimSuffix(entry.Name(), ".json")
 		cfg, err := s.Load(name)
+		if errors.Is(err, ErrLegacy) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -391,4 +392,17 @@ func (s Store) EnsureUniqueID(id, exceptName string) error {
 		}
 	}
 	return nil
+}
+
+// Names returns the names of all active environments.
+func (s Store) Names() (map[string]bool, error) {
+	configs, err := s.List()
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(configs))
+	for _, cfg := range configs {
+		out[cfg.Name] = true
+	}
+	return out, nil
 }

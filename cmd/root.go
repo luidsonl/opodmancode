@@ -4,32 +4,34 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
-
-	"opodmancode/internal/runtime"
 )
-
-var setupRuntimeDetect = runtime.Detect
 
 // NewRootCmd builds the CLI command tree without executing it, so argument
 // parsing can be tested without starting a sandbox.
 func NewRootCmd(version string) *cobra.Command {
-	factories := newEnvFactories()
-	root := newRootCmd(version, newAppFactories())
-	addEnvCommands(root, factories)
-	addVolumeCommands(root, factories)
-	addExecutionCommands(root, factories)
+	return buildRootCmd(version, newEnvFactories())
+}
+
+func buildRootCmd(version string, factories envFactories) *cobra.Command {
+	root := newRootCmd(version, factories)
 	addLaunchCommand(root, factories)
-	addAuthCommand(root, factories)
+	addEnvCommands(root, factories)
+	addExecutionCommands(root, factories)
+	addConfigCommands(root, factories)
+	addWhoamiCommand(root, factories)
 	return root
 }
 
-func newRootCmd(version string, factories appFactories) *cobra.Command {
+func newRootCmd(version string, factories envFactories) *cobra.Command {
 	root := &cobra.Command{
-		Use:           "opodmancode",
-		Short:         "Manage persistent isolated development environments for AI coding agents",
+		Use:           "opodmancode [CAMINHO]",
+		Short:         "Open an AI coding agent in a persistent environment for a directory",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Version:       version,
+		CompletionOptions: cobra.CompletionOptions{
+			DisableDefaultCmd: true,
+		},
 	}
 
 	root.PersistentFlags().String("env", "", "environment to use for this command only")
@@ -43,8 +45,6 @@ func newRootCmd(version string, factories appFactories) *cobra.Command {
 			return err
 		},
 	})
-
-	addSetupCommands(root, factories)
 
 	return root
 }

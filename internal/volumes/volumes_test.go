@@ -6,155 +6,93 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"opodmancode/internal/sandbox"
 )
 
-func tempHome(t *testing.T) string {
-	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	return home
-}
-
-func TestCanonicalizeRejectsRelativeTraversalSymlinkAndMissingPaths(t *testing.T) {
+func TestResolveCanonicalizesSymlinksAndRelativePaths(t *testing.T) {
 	root := t.TempDir()
-	real := filepath.Join(root, "project")
-	if err := os.Mkdir(real, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
+	realDir := filepath.Join(root, "project")
+	if err := os.Mkdir(realDir, 0o700); err != nil {
+		t.Fatalf("create project dir: %v", err)
 	}
-	link := filepath.Join(root, "link")
-	if err := os.Symlink(real, link); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
-
-	got, err := Canonicalize(real)
-	if err != nil || got != real {
-		t.Fatalf("canonicalize = %q, %v; want %q", got, err, real)
+	link := filepath.Join(root, "shortcut")
+	if err := os.Symlink(realDir, link); err != nil {
+		t.Fatalf("create symlink: %v", err)
 	}
 
-	cases := []struct {
-		name string
-		path string
-		want error
-	}{
-		{name: "relative", path: "project"},
-		{name: "traversal", path: root + "/project/../project"},
-		{name: "symlink", path: link, want: ErrSymlink},
-		{name: "missing", path: filepath.Join(root, "missing")},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := Canonicalize(tc.path)
-			if err == nil {
-				t.Fatalf("expected error for %q", tc.path)
-			}
-			if tc.want != nil && !errors.Is(err, tc.want) {
-				t.Fatalf("error = %v, want %v", err, tc.want)
-			}
-			if tc.name == "traversal" && !errors.Is(err, ErrTraversal) {
-				t.Fatalf("error = %v, want ErrTraversal", err)
-			}
-		})
-	}
-}
-
-func TestAuthorizeCreatesSafePerEnvironmentMount(t *testing.T) {
-	home := tempHome(t)
-	project := filepath.Join(home, "projects", "api")
-	if err := os.MkdirAll(project, 0o755); err != nil {
-		t.Fatalf("mkdir project: %v", err)
-	}
-
-	mount, err := Authorize(nil, project, "")
+	t.Chdir(root)
+	got, err := Resolve("./shortcut")
 	if err != nil {
-		t.Fatalf("authorize: %v", err)
+		t.Fatalf("resolve relative symlink: %v", err)
 	}
-	if mount.Host != project || mount.Target != "/workspace/api" || mount.Mode != ModeReadWrite {
-		t.Fatalf("mount = %+v", mount)
-	}
-
-	readOnly, err := Authorize(nil, project, ModeReadOnly)
-	if err != nil || readOnly.Mode != ModeReadOnly {
-		t.Fatalf("read-only mount = %+v, %v", readOnly, err)
+	if got != realDir {
+		t.Fatalf("resolved = %q, want %q", got, realDir)
 	}
 }
 
-func TestAuthorizeRejectsSensitiveAndOverlappingPaths(t *testing.T) {
-	home := tempHome(t)
-	project := filepath.Join(home, "projects", "api")
-	child := filepath.Join(project, "child")
-	other := filepath.Join(home, "backup", "api")
-	ssh := filepath.Join(home, ".ssh")
-	for _, dir := range []string{project, child, other, ssh} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatalf("mkdir %s: %v", dir, err)
-		}
+func TestResolveRejectsRelativeTraversal(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if _, err := Resolve("../repo"); !errors.Is(err, ErrTraversal) {
+		t.Fatalf("relative traversal error = %v, want ErrTraversal", err)
 	}
-
-	if _, err := Authorize(nil, home, ModeReadWrite); !errors.Is(err, ErrSensitive) {
-		t.Fatalf("home error = %v, want ErrSensitive", err)
-	}
-	if _, err := Authorize(nil, ssh, ModeReadWrite); !errors.Is(err, ErrSensitive) {
-		t.Fatalf("ssh error = %v, want ErrSensitive", err)
-	}
-
-	first, err := Authorize(nil, project, ModeReadWrite)
-	if err != nil {
-		t.Fatalf("authorize first: %v", err)
-	}
-	if _, err := Authorize([]sandbox.Mount{first}, child, ModeReadWrite); !errors.Is(err, ErrOverlap) {
-		t.Fatalf("overlap error = %v, want ErrOverlap", err)
-	}
-	if _, err := Authorize([]sandbox.Mount{first}, other, ModeReadWrite); !errors.Is(err, ErrConflict) {
-		t.Fatalf("target conflict error = %v, want ErrConflict", err)
+	if _, err := Resolve("./repo/../other"); !errors.Is(err, ErrTraversal) {
+		t.Fatalf("mixed traversal error = %v, want ErrTraversal", err)
 	}
 }
 
-func TestValidateStoredRejectsUnsafeMounts(t *testing.T) {
-	tempHome(t)
-	cases := []struct {
-		name  string
-		mount sandbox.Mount
-	}{
-		{name: "relative host", mount: sandbox.Mount{Host: "project", Target: "/workspace/api", Mode: "rw"}},
-		{name: "traversal host", mount: sandbox.Mount{Host: "/tmp/../etc", Target: "/workspace/api", Mode: "rw"}},
-		{name: "state target", mount: sandbox.Mount{Host: "/tmp/project", Target: "/state/project", Mode: "rw"}},
-		{name: "workspace root", mount: sandbox.Mount{Host: "/tmp/project", Target: "/workspace", Mode: "rw"}},
-		{name: "bad mode", mount: sandbox.Mount{Host: "/tmp/project", Target: "/workspace/api", Mode: "execute"}},
+func TestCanonicalizeRejectsTraversalAndFiles(t *testing.T) {
+	if _, err := Canonicalize("/tmp/../etc"); !errors.Is(err, ErrTraversal) {
+		t.Fatalf("traversal error = %v, want ErrTraversal", err)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := ValidateStored([]sandbox.Mount{tc.mount}); err == nil {
-				t.Fatalf("expected error for %+v", tc.mount)
-			}
-		})
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+	if _, err := Canonicalize(file); err == nil || !strings.Contains(err.Error(), "not a directory") {
+		t.Fatalf("file error = %v, want not-a-directory", err)
 	}
 }
 
-func TestResolveFindsOnlyAuthorizedMount(t *testing.T) {
-	home := tempHome(t)
-	project := filepath.Join(home, "projects", "api")
-	unauthorized := filepath.Join(home, "projects", "web")
-	for _, dir := range []string{project, unauthorized} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatalf("mkdir: %v", err)
-		}
-	}
-	mount, err := Authorize(nil, project, ModeReadOnly)
-	if err != nil {
-		t.Fatalf("authorize: %v", err)
+func TestWorkDirMapsCoveredDescendantsOnly(t *testing.T) {
+	root := t.TempDir()
+	child := filepath.Join(root, "services", "api")
+	if err := os.MkdirAll(child, 0o700); err != nil {
+		t.Fatalf("create child dir: %v", err)
 	}
 
-	resolved, err := Resolve([]sandbox.Mount{mount}, project)
-	if err != nil || resolved != mount {
-		t.Fatalf("resolve = %+v, %v", resolved, err)
+	got, err := WorkDir(root, root)
+	if err != nil || got != WorkspaceRoot {
+		t.Fatalf("root workdir = %q, err = %v", got, err)
 	}
-	_, err = Resolve([]sandbox.Mount{mount}, unauthorized)
-	if !errors.Is(err, ErrUnauthorized) {
-		t.Fatalf("unauthorized error = %v, want ErrUnauthorized", err)
+	got, err = WorkDir(root, child)
+	if err != nil || got != "/workspace/services/api" {
+		t.Fatalf("child workdir = %q, err = %v", got, err)
 	}
-	if !strings.Contains(err.Error(), "volumes add") && !strings.Contains(err.Error(), "not authorized") {
-		t.Fatalf("error should explain authorization failure: %v", err)
+	if Covers(child, root) {
+		t.Fatal("child root must not cover its parent")
+	}
+	if _, err := WorkDir(root, filepath.Dir(root)); !errors.Is(err, ErrOutsideRoot) {
+		t.Fatalf("outside error = %v, want ErrOutsideRoot", err)
+	}
+}
+
+func TestMountValidation(t *testing.T) {
+	root := t.TempDir()
+	mount := NewMount(root)
+	if err := ValidateMount(mount); err != nil {
+		t.Fatalf("validate mount: %v", err)
+	}
+	if mount.Host != root || mount.Target != WorkspaceRoot || mount.Mode != ModeReadWrite {
+		t.Fatalf("unexpected mount: %+v", mount)
+	}
+
+	mount.Target = "/workspace/other"
+	if err := ValidateMount(mount); !errors.Is(err, ErrInvalidMount) {
+		t.Fatalf("bad target error = %v, want ErrInvalidMount", err)
+	}
+}
+
+func TestValidateStoredDirectoryRejectsTraversal(t *testing.T) {
+	if err := ValidateStoredDirectory("/work/../etc"); !errors.Is(err, ErrTraversal) {
+		t.Fatalf("traversal error = %v, want ErrTraversal", err)
 	}
 }

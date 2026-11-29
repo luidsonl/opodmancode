@@ -8,9 +8,14 @@ import (
 	"io"
 )
 
-// ErrNotFound means a managed sandbox does not exist. Providers must wrap it
-// only when positively determined from ownership-aware inspection.
-var ErrNotFound = errors.New("managed sandbox not found")
+var (
+	// ErrNotFound means a managed sandbox does not exist. Providers must wrap it
+	// only when positively determined from ownership-aware inspection.
+	ErrNotFound = errors.New("managed sandbox not found")
+	// ErrOwnershipMismatch means a container is managed by the application but
+	// belongs to a different environment. It must never be treated as absent.
+	ErrOwnershipMismatch = errors.New("managed sandbox ownership mismatch")
+)
 
 // Status is the lifecycle state of a sandbox.
 type Status string
@@ -30,13 +35,14 @@ type Mount struct {
 	Mode   string
 }
 
-// Config is provider-neutral sandbox creation input.
+// Config is provider-neutral sandbox creation input. Network is fixed at
+// creation; v1 accepts only "default" or "host" (ADR-0005/0007).
 type Config struct {
-	Name        string
-	Image       string
-	Labels      map[string]string
-	StateVolume string
-	Mounts      []Mount
+	Name    string
+	Image   string
+	Labels  map[string]string
+	Mounts  []Mount
+	Network string
 }
 
 // ExecOptions controls one command execution.
@@ -95,17 +101,16 @@ func (c Capabilities) SupportsImage(image string) bool {
 	return contains(c.Images, image)
 }
 
-// SandboxProvider manages sandbox and owned state volume lifecycle without
-// exposing provider details.
+// SandboxProvider manages sandbox lifecycle without exposing provider details.
 type SandboxProvider interface {
 	Name() string
 	Capabilities() Capabilities
 	CheckAvailability(ctx context.Context) error
 	Create(ctx context.Context, config Config) (Sandbox, error)
-	Attach(ctx context.Context, id string) (Sandbox, error)
-	Remove(ctx context.Context, id string) error
-	EnsureVolume(ctx context.Context, name string, labels map[string]string) error
-	RemoveVolume(ctx context.Context, name string) error
+	// Attach and Remove require the expected ownership labels from the
+	// canonical environment config; a mismatched container is never operated.
+	Attach(ctx context.Context, id string, expectedLabels map[string]string) (Sandbox, error)
+	Remove(ctx context.Context, id string, expectedLabels map[string]string) error
 }
 
 func contains(values []string, want string) bool {

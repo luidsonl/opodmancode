@@ -49,13 +49,11 @@ func (fakeProvider) Create(context.Context, sandbox.Config) (sandbox.Sandbox, er
 	return nil, nil
 }
 
-func (fakeProvider) Attach(context.Context, string) (sandbox.Sandbox, error) { return nil, nil }
+func (fakeProvider) Attach(context.Context, string, map[string]string) (sandbox.Sandbox, error) {
+	return nil, nil
+}
 
-func (fakeProvider) Remove(context.Context, string) error { return nil }
-
-func (fakeProvider) EnsureVolume(context.Context, string, map[string]string) error { return nil }
-
-func (fakeProvider) RemoveVolume(context.Context, string) error { return nil }
+func (fakeProvider) Remove(context.Context, string, map[string]string) error { return nil }
 
 var (
 	_ agent.Agent             = fakeAgent{}

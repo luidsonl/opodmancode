@@ -4,12 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/spf13/cobra"
 
 	"opodmancode/internal/environment"
 	"opodmancode/internal/sandbox"
 	"opodmancode/internal/terminal"
+	"opodmancode/internal/volumes"
 )
 
 func addExecutionCommands(root *cobra.Command, factories envFactories) {
@@ -20,26 +22,30 @@ func addExecutionCommands(root *cobra.Command, factories envFactories) {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			nameArgs, command := splitExecArgs(cmd, args)
 			if len(command) == 0 {
-				return errors.New("no command supplied; use `exec NAME -- COMMAND [ARGS...]`")
+				return errors.New("no command supplied; use `exec [NAME] -- COMMAND [ARGS...]`")
 			}
-			name, err := resolveEnvironmentName(factories, cmd, nameArgs)
-			if err != nil {
-				return activeEnvironmentError(err)
-			}
-			target, cfg, err := ensureRunning(factories, cmd, name)
+			selection, err := resolveCommandSelection(factories, cmd, nameArgs)
 			if err != nil {
 				return err
+			}
+			manager, err := factories.manager()
+			if err != nil {
+				return err
+			}
+			target, cfg, err := ensureRunning(manager, cmd, selection)
+			if err != nil {
+				return err
+			}
+			agentEnv, err := manager.AgentEnv(cfg.Name)
+			if err != nil {
+				return fmt.Errorf("agent environment for %q: %w", cfg.Name, err)
 			}
 			tty, err := ttyFor(cmd, cmd.InOrStdin())
 			if err != nil {
 				return err
 			}
-			agentEnv, err := agentEnvironment(factories, cmd, name)
-			if err != nil {
-				return err
-			}
 			if err := target.Exec(cmd.Context(), command, sandbox.ExecOptions{
-				WorkingDir: "/workspace",
+				WorkingDir: selection.WorkDir,
 				Env:        agentEnv,
 				TTY:        tty,
 				Stdin:      cmd.InOrStdin(),
@@ -58,24 +64,28 @@ func addExecutionCommands(root *cobra.Command, factories envFactories) {
 		Short: "Open an interactive shell in an environment sandbox",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			name, err := resolveEnvironmentName(factories, cmd, args)
-			if err != nil {
-				return activeEnvironmentError(err)
-			}
-			target, cfg, err := ensureRunning(factories, cmd, name)
+			selection, err := resolveCommandSelection(factories, cmd, args)
 			if err != nil {
 				return err
+			}
+			manager, err := factories.manager()
+			if err != nil {
+				return err
+			}
+			target, cfg, err := ensureRunning(manager, cmd, selection)
+			if err != nil {
+				return err
+			}
+			agentEnv, err := manager.AgentEnv(cfg.Name)
+			if err != nil {
+				return fmt.Errorf("agent environment for %q: %w", cfg.Name, err)
 			}
 			tty, err := ttyFor(cmd, cmd.InOrStdin())
 			if err != nil {
 				return err
 			}
-			agentEnv, err := agentEnvironment(factories, cmd, name)
-			if err != nil {
-				return err
-			}
 			if err := target.Shell(cmd.Context(), sandbox.ShellOptions{
-				WorkingDir: "/workspace",
+				WorkingDir: selection.WorkDir,
 				Env:        agentEnv,
 				TTY:        tty,
 				Stdin:      cmd.InOrStdin(),
@@ -92,26 +102,68 @@ func addExecutionCommands(root *cobra.Command, factories envFactories) {
 	root.AddCommand(execCmd, shellCmd)
 }
 
-func agentEnvironment(factories envFactories, cmd *cobra.Command, name string) ([]string, error) {
+// resolveCommandSelection applies the same directory rules as launch when no
+// explicit name is given. An explicit name may be used outside its root; in
+// that case the shell opens at /workspace.
+func resolveCommandSelection(factories envFactories, cmd *cobra.Command, nameArgs []string) (environment.Selection, error) {
+	if len(nameArgs) > 1 {
+		return environment.Selection{}, errors.New("expected at most one environment name before `--`")
+	}
+	targetDir, err := currentDirectory()
+	if err != nil {
+		return environment.Selection{}, err
+	}
+	global, _, err := loadGlobalConfig(factories)
+	if err != nil {
+		return environment.Selection{}, err
+	}
 	manager, err := factories.manager()
 	if err != nil {
-		return nil, err
+		return environment.Selection{}, err
 	}
-	values, err := manager.AgentEnv(name)
+	resolver := &environment.Resolver{Store: manager.Store}
+	override := environmentOverride(cmd)
+
+	if len(nameArgs) == 1 {
+		if override != "" && override != nameArgs[0] {
+			return environment.Selection{}, fmt.Errorf("--env %q conflicts with explicit environment %q", override, nameArgs[0])
+		}
+		cfg, err := manager.Get(nameArgs[0])
+		if err != nil {
+			return environment.Selection{}, fmt.Errorf("environment %q: %w", nameArgs[0], err)
+		}
+		workDir := volumes.WorkspaceRoot
+		if cfg.Covers(targetDir) {
+			workDir, err = cfg.WorkDir(targetDir)
+			if err != nil {
+				return environment.Selection{}, err
+			}
+		}
+		return environment.Selection{Config: cfg, WorkDir: workDir, Source: "argument"}, nil
+	}
+
+	selection, err := resolver.Resolve(override, targetDir, global)
 	if err != nil {
-		return nil, fmt.Errorf("agent environment for environment %q: %w", name, err)
+		if errors.Is(err, environment.ErrNoCandidate) {
+			return environment.Selection{}, fmt.Errorf("%w: %s; run `opodmancode %s` to create one or `env use NAME %s` to choose an existing environment", err, targetDir, targetDir, targetDir)
+		}
+		return environment.Selection{}, err
 	}
-	return values, nil
+	return selection, nil
 }
 
-func ensureRunning(factories envFactories, cmd *cobra.Command, name string) (sandbox.Sandbox, *environment.Config, error) {
-	manager, err := factories.manager()
+func currentDirectory() (string, error) {
+	cwd, err := os.Getwd()
 	if err != nil {
-		return nil, nil, err
+		return "", fmt.Errorf("resolve current directory: %w", err)
 	}
-	target, cfg, err := manager.EnsureRunning(cmd.Context(), name)
+	return volumes.Resolve(cwd)
+}
+
+func ensureRunning(manager *environment.Manager, cmd *cobra.Command, selection environment.Selection) (sandbox.Sandbox, *environment.Config, error) {
+	target, cfg, err := manager.EnsureRunning(cmd.Context(), selection.Config.Name)
 	if err != nil {
-		return nil, nil, fmt.Errorf("environment %q is not ready: %w", name, err)
+		return nil, nil, fmt.Errorf("environment %q is not ready: %w", selection.Config.Name, err)
 	}
 	return target, cfg, nil
 }

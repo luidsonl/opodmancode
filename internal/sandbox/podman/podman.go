@@ -15,11 +15,7 @@ import (
 	"opodmancode/internal/sandbox"
 )
 
-const (
-	inspectFormat       = `{{.Id}}\t{{.Name}}\t{{.State.Status}}\t{{json .Config.Labels}}`
-	volumeInspectFormat = `{{json .Labels}}`
-	stateMountPath      = "/state"
-)
+const inspectFormat = "{{.Id}}\t{{.Name}}\t{{.State.Status}}\t{{json .Config.Labels}}"
 
 // CommandRunner is the narrow CLI surface used by the adapter.
 type CommandRunner interface {
@@ -51,7 +47,8 @@ func (Adapter) CheckAvailability(ctx context.Context) error {
 }
 
 // Create creates a labelled, persistent container. It never passes --rm and
-// never treats Podman port publishing as outbound access control.
+// never treats Podman port publishing as outbound access control. Network mode
+// is applied only here and cannot be changed later.
 func (a Adapter) Create(ctx context.Context, config sandbox.Config) (sandbox.Sandbox, error) {
 	if config.Name == "" {
 		return nil, errors.New("sandbox name is required")
@@ -62,10 +59,13 @@ func (a Adapter) Create(ctx context.Context, config sandbox.Config) (sandbox.San
 	if err := requireOwnershipLabels(config.Labels); err != nil {
 		return nil, err
 	}
-	if config.StateVolume != "" {
-		if err := a.EnsureVolume(ctx, config.StateVolume, config.Labels); err != nil {
-			return nil, fmt.Errorf("ensure state volume %s: %w", config.StateVolume, err)
-		}
+	switch config.Network {
+	case "", "default":
+	case "host":
+		// Host networking lets loopback services such as Chrome DevTools on
+		// 127.0.0.1:9222 be reached from inside the sandbox. It is opt-in.
+	default:
+		return nil, fmt.Errorf("unsupported network mode %q", config.Network)
 	}
 
 	args := []string{"create", "--name", config.Name}
@@ -76,13 +76,13 @@ func (a Adapter) Create(ctx context.Context, config sandbox.Config) (sandbox.San
 		if mount.Mode == "" {
 			mount.Mode = sandboxMountReadWrite
 		}
-		// Private relabelling makes explicitly authorized host directories
+		// Private relabelling makes the explicitly authorized host directory
 		// readable by the container on SELinux hosts without changing host
-		// ownership. The same option keeps state usable after recreation.
+		// ownership.
 		args = append(args, "--volume", mount.Host+":"+mount.Target+":"+mount.Mode+",Z")
 	}
-	if config.StateVolume != "" {
-		args = append(args, "--volume", config.StateVolume+":"+stateMountPath+":"+sandboxMountReadWrite+",Z")
+	if config.Network == "host" {
+		args = append(args, "--network", "host")
 	}
 	args = append(args, config.Image, "tail", "-f", "/dev/null")
 
@@ -98,105 +98,35 @@ func (a Adapter) Create(ctx context.Context, config sandbox.Config) (sandbox.San
 	if err != nil {
 		return nil, err
 	}
+	if err := verifyOwnershipLabels(info.Labels, config.Labels); err != nil {
+		return nil, fmt.Errorf("create sandbox %s: %w: %v", config.Name, sandbox.ErrOwnershipMismatch, err)
+	}
 	return &container{adapter: a, id: info.ID, name: info.Name, labels: copyLabels(config.Labels)}, nil
 }
 
-// Attach inspects a container and returns a handle only when ownership labels
-// positively identify it as managed by this application.
-func (a Adapter) Attach(ctx context.Context, id string) (sandbox.Sandbox, error) {
+// Attach inspects a container and returns a handle only when its ownership
+// labels match the canonical environment config.
+func (a Adapter) Attach(ctx context.Context, id string, expectedLabels map[string]string) (sandbox.Sandbox, error) {
 	info, err := a.inspect(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	if err := verifyOwnershipLabels(info.Labels, expectedLabels); err != nil {
+		return nil, fmt.Errorf("%w: %s is not the managed container for this environment: %v", sandbox.ErrOwnershipMismatch, id, err)
 	}
 	return &container{adapter: a, id: info.ID, name: info.Name, labels: copyLabels(info.Labels)}, nil
 }
 
 // Remove deletes only a container whose labels match the expected ownership.
-func (a Adapter) Remove(ctx context.Context, id string) error {
-	labels, err := a.verifyOwned(ctx, id, nil)
-	if err != nil {
+func (a Adapter) Remove(ctx context.Context, id string, expectedLabels map[string]string) error {
+	if _, err := a.verifyOwned(ctx, id, expectedLabels); err != nil {
 		return err
 	}
-	_ = labels
-	_, err = a.runner.Output(ctx, "container", "rm", "--force", id)
+	_, err := a.runner.Output(ctx, "container", "rm", "--force", id)
 	if err != nil {
 		return fmt.Errorf("remove sandbox %s: %w", id, err)
 	}
 	return nil
-}
-
-// EnsureVolume creates an owned named volume when absent and refuses to adopt
-// an unlabelled or foreign volume.
-func (a Adapter) EnsureVolume(ctx context.Context, name string, labels map[string]string) error {
-	if name == "" {
-		return errors.New("state volume name is required")
-	}
-	if err := requireOwnershipLabels(labels); err != nil {
-		return err
-	}
-	if got := labels["state-volume"]; got != "" && got != name {
-		return fmt.Errorf("state volume label %q does not match volume %q", got, name)
-	}
-
-	existing, err := a.inspectVolume(ctx, name)
-	if err == nil {
-		if err := requireOwnershipLabels(existing); err != nil {
-			return fmt.Errorf("volume %s is not owned by opodmancode: %w", name, err)
-		}
-		if existing["environment-id"] != labels["environment-id"] {
-			return fmt.Errorf("volume %s belongs to a different environment", name)
-		}
-		return nil
-	}
-	if !errors.Is(err, sandbox.ErrNotFound) {
-		return err
-	}
-
-	args := []string{"volume", "create"}
-	for _, key := range sortedKeys(labels) {
-		args = append(args, "--label", key+"="+labels[key])
-	}
-	args = append(args, name)
-	if _, err := a.runner.Output(ctx, args...); err != nil {
-		return fmt.Errorf("create volume %s: %w", name, err)
-	}
-	return nil
-}
-
-// RemoveVolume deletes only an owned named volume. An absent volume is a no-op.
-func (a Adapter) RemoveVolume(ctx context.Context, name string) error {
-	if name == "" {
-		return errors.New("state volume name is required")
-	}
-	labels, err := a.inspectVolume(ctx, name)
-	if errors.Is(err, sandbox.ErrNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if err := requireOwnershipLabels(labels); err != nil {
-		return fmt.Errorf("volume %s is not owned by opodmancode: %w", name, err)
-	}
-	if _, err := a.runner.Output(ctx, "volume", "rm", name); err != nil {
-		return fmt.Errorf("remove volume %s: %w", name, err)
-	}
-	return nil
-}
-
-func (a Adapter) inspectVolume(ctx context.Context, name string) (map[string]string, error) {
-	out, err := a.runner.Output(ctx, "volume", "inspect", "--format", volumeInspectFormat, name)
-	if err != nil {
-		if isPodmanNotFound(err) {
-			return nil, fmt.Errorf("%w: volume %s", sandbox.ErrNotFound, name)
-		}
-		return nil, fmt.Errorf("inspect volume %s: %w", name, err)
-	}
-	var labels map[string]string
-	if err := json.Unmarshal([]byte(strings.TrimSpace(string(out))), &labels); err != nil {
-		return nil, fmt.Errorf("parse labels for volume %s: %w", name, err)
-	}
-	return labels, nil
 }
 
 const sandboxMountReadWrite = "rw"
@@ -320,15 +250,25 @@ func (a Adapter) verifyOwned(ctx context.Context, id string, expected map[string
 	if err != nil {
 		return nil, err
 	}
-	if expected == nil {
-		return info.Labels, nil
-	}
-	for _, key := range []string{"environment-id", "environment-name"} {
-		if info.Labels[key] != expected[key] {
-			return nil, fmt.Errorf("%w: %s has mismatched ownership labels", sandbox.ErrNotFound, id)
-		}
+	if err := verifyOwnershipLabels(info.Labels, expected); err != nil {
+		return nil, fmt.Errorf("%w: %s has mismatched ownership labels: %v", sandbox.ErrOwnershipMismatch, id, err)
 	}
 	return info.Labels, nil
+}
+
+// verifyOwnershipLabels checks generic ownership and, when provided, every
+// label mirrored from the environment config. Extra labels are allowed, but
+// any expected mismatch prevents operating on the container.
+func verifyOwnershipLabels(labels, expected map[string]string) error {
+	if err := requireOwnershipLabels(labels); err != nil {
+		return err
+	}
+	for key, want := range expected {
+		if labels[key] != want {
+			return fmt.Errorf("ownership label %s does not match environment config", key)
+		}
+	}
+	return nil
 }
 
 func requireOwnershipLabels(labels map[string]string) error {

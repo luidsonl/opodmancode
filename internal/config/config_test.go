@@ -9,12 +9,13 @@ import (
 	"testing"
 )
 
-func TestSaveLoadRoundTripPreservesUnknownFields(t *testing.T) {
+func TestSaveLoadRoundTripPreservesUnknownFieldsAndPointers(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
 	seed := `{
-  "version": 1,
-  "default_environment": "development",
+  "version": 2,
+  "defaults": {"provider":"podman","agent":"opencode","image":"alpine:3.20","network":"host"},
+  "directory_environments": {"/work/api": "curious_otter"},
   "future_section": {"enabled": true},
   "agent_hint": "opencode"
 }`
@@ -26,16 +27,15 @@ func TestSaveLoadRoundTripPreservesUnknownFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load config: %v", err)
 	}
-	active, err := cfg.ActiveEnvironment()
-	if err != nil {
-		t.Fatalf("active environment: %v", err)
+	if cfg.Defaults.Image != "alpine:3.20" || cfg.Defaults.Network != "host" {
+		t.Fatalf("defaults = %+v, want alpine/host", cfg.Defaults)
 	}
-	if active != "development" {
-		t.Fatalf("active = %q, want development", active)
+	selected, err := cfg.DirectoryEnvironment("/work/api")
+	if err != nil || selected != "curious_otter" {
+		t.Fatalf("directory pointer = %q, err = %v", selected, err)
 	}
-
-	if err := cfg.SetActiveEnvironment("production"); err != nil {
-		t.Fatalf("set active environment: %v", err)
+	if err := cfg.SetDirectoryEnvironment("/work/api", "brave_panda"); err != nil {
+		t.Fatalf("set directory pointer: %v", err)
 	}
 	if err := Save(path, cfg); err != nil {
 		t.Fatalf("save config: %v", err)
@@ -49,8 +49,8 @@ func TestSaveLoadRoundTripPreservesUnknownFields(t *testing.T) {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		t.Fatalf("parse saved config: %v", err)
 	}
-	if got := string(raw["default_environment"]); got != `"production"` {
-		t.Fatalf("default_environment = %s, want production", got)
+	if got := string(raw["directory_environments"]); !strings.Contains(got, "brave_panda") {
+		t.Fatalf("directory_environments = %s, want brave_panda", got)
 	}
 	for _, key := range []string{"future_section", "agent_hint"} {
 		if _, ok := raw[key]; !ok {
@@ -59,6 +59,30 @@ func TestSaveLoadRoundTripPreservesUnknownFields(t *testing.T) {
 	}
 	if got := strings.TrimSpace(string(cfg.UnknownFields()["agent_hint"])); got != `"opencode"` {
 		t.Fatalf("UnknownFields agent_hint = %s, want opencode", got)
+	}
+}
+
+func TestLoadMigratesLegacyConfigWithoutActiveFallback(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	seed := `{"version":1,"default_environment":"old","future":{"a":1}}`
+	if err := os.WriteFile(path, []byte(seed), 0o600); err != nil {
+		t.Fatalf("write seed config: %v", err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("load legacy config: %v", err)
+	}
+	if cfg.Version != Version {
+		t.Fatalf("version = %d, want %d", cfg.Version, Version)
+	}
+	if len(cfg.DirectoryEnvironments) != 0 {
+		t.Fatalf("legacy active env must not become a directory pointer: %+v", cfg.DirectoryEnvironments)
+	}
+	if cfg.Defaults.Provider != "podman" || cfg.Defaults.Image == "" {
+		t.Fatalf("defaults were not initialized: %+v", cfg.Defaults)
+	}
+	if _, ok := cfg.UnknownFields()["default_environment"]; !ok {
+		t.Fatal("legacy default_environment field was not preserved")
 	}
 }
 
@@ -71,7 +95,7 @@ func TestLoadMissingConfig(t *testing.T) {
 
 func TestLoadRejectsUnsupportedVersion(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(path, []byte(`{"version": 2}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"version": 3}`), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
 	if _, err := Load(path); !errors.Is(err, ErrUnsupportedVersion) {
@@ -79,37 +103,49 @@ func TestLoadRejectsUnsupportedVersion(t *testing.T) {
 	}
 }
 
-func TestActiveEnvironmentRules(t *testing.T) {
+func TestDirectoryPointerRules(t *testing.T) {
 	cfg := New()
-	if _, err := cfg.ActiveEnvironment(); !errors.Is(err, ErrNoActiveEnvironment) {
-		t.Fatalf("missing active error = %v, want ErrNoActiveEnvironment", err)
+	if _, err := cfg.DirectoryEnvironment("/work/api"); !errors.Is(err, ErrNoDirectoryEnvironment) {
+		t.Fatalf("missing pointer error = %v, want ErrNoDirectoryEnvironment", err)
 	}
 
-	if err := cfg.SetActiveEnvironment("development"); err != nil {
-		t.Fatalf("set active environment: %v", err)
+	if err := cfg.SetDirectoryEnvironment("/work/api", "curious_otter"); err != nil {
+		t.Fatalf("set pointer: %v", err)
 	}
-	active, err := cfg.ActiveEnvironment()
-	if err != nil || active != "development" {
-		t.Fatalf("active = %q, err = %v", active, err)
+	for _, dir := range []string{"/work/api", "/work/api/sub"} {
+		if err := cfg.SetDirectoryEnvironment(dir, "brave_panda"); err != nil {
+			t.Fatalf("set pointer %s: %v", dir, err)
+		}
 	}
+	if got := cfg.ClearEnvironmentReferences("brave_panda"); got != 2 {
+		t.Fatalf("cleared %d pointers, want 2", got)
+	}
+	if _, err := cfg.DirectoryEnvironment("/work/api"); !errors.Is(err, ErrNoDirectoryEnvironment) {
+		t.Fatalf("pointer was not cleared: %v", err)
+	}
+}
 
-	cfg.ClearActiveEnvironment()
-	if _, err := cfg.ActiveEnvironment(); !errors.Is(err, ErrNoActiveEnvironment) {
-		t.Fatalf("cleared active error = %v, want ErrNoActiveEnvironment", err)
+func TestDefaultValidation(t *testing.T) {
+	cfg := New()
+	if err := cfg.SetDefaults(Defaults{Provider: "docker", Agent: "opencode", Image: "alpine:3.20", Network: "default"}); err != nil {
+		t.Fatalf("docker preference should be storable: %v", err)
+	}
+	if err := cfg.SetDefaults(Defaults{Provider: "podman", Agent: "opencode", Image: "ubuntu:latest", Network: "default"}); err == nil {
+		t.Fatal("unsupported image default was accepted")
+	}
+	if err := cfg.SetDefaults(Defaults{Provider: "podman", Agent: "opencode", Image: "debian:12-slim", Network: "bridge"}); err == nil {
+		t.Fatal("unsupported network default was accepted")
 	}
 }
 
 func TestEnvironmentNameValidation(t *testing.T) {
-	valid := []string{"development", "dev-1", "env.name"}
-	for _, name := range valid {
-		if err := validateName("environment", name); err != nil {
+	for _, name := range []string{"curious_otter", "brave-panda", "env2", "dev-1"} {
+		if err := ValidateEnvironmentName(name); err != nil {
 			t.Fatalf("validate %q: %v", name, err)
 		}
 	}
-
-	invalid := []string{"", ".", "..", "../dev", "a/b", `a\b`, "dev\n"}
-	for _, name := range invalid {
-		if err := validateName("environment", name); err == nil {
+	for _, name := range []string{"", ".", "..", "../dev", "a/b", "Upper", "_lead", "tail_", "dev name"} {
+		if err := ValidateEnvironmentName(name); err == nil {
 			t.Fatalf("validate %q: expected error", name)
 		}
 	}

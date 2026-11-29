@@ -9,31 +9,54 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"opodmancode/internal/image"
 )
 
-// Version is the only config schema version supported by v1.
-const Version = 1
+// Version is the global config schema written by v1. Version 1 configs are
+// migrated on load; other versions are rejected.
+const Version = 2
 
 var (
 	// ErrNotInitialized means the global config file does not exist yet.
 	ErrNotInitialized = errors.New("global config not initialized")
-	// ErrNoActiveEnvironment means no default environment is selected.
-	ErrNoActiveEnvironment = errors.New("no active environment selected")
+	// ErrNoDirectoryEnvironment means a canonical directory has no stored default.
+	ErrNoDirectoryEnvironment = errors.New("no environment selected for directory")
 	// ErrUnsupportedVersion means the file was written by an incompatible version.
 	ErrUnsupportedVersion = errors.New("unsupported config version")
 )
 
-// Config is the global configuration file schema.
+// Defaults are creation-time preferences. They are prompts' pre-filled values,
+// not environment settings and not proof that a provider is executable.
+type Defaults struct {
+	Provider string `json:"provider"`
+	Agent    string `json:"agent"`
+	Image    string `json:"image"`
+	Network  string `json:"network"`
+}
+
+// Config is the global configuration file schema. DirectoryEnvironments is
+// keyed by canonical absolute host paths; values are environment names.
 type Config struct {
-	Version            int    `json:"version"`
-	DefaultEnvironment string `json:"default_environment,omitempty"`
+	Version               int               `json:"version"`
+	Defaults              Defaults          `json:"defaults"`
+	DirectoryEnvironments map[string]string `json:"directory_environments,omitempty"`
 
 	unknown map[string]json.RawMessage
 }
 
-// New returns a valid, empty global config.
+// New returns a valid global config with documented defaults.
 func New() *Config {
-	return &Config{Version: Version}
+	return &Config{
+		Version: Version,
+		Defaults: Defaults{
+			Provider: "podman",
+			Agent:    "opencode",
+			Image:    image.Default(),
+			Network:  "default",
+		},
+		DirectoryEnvironments: make(map[string]string),
+	}
 }
 
 // DefaultDir returns ~/.config/opodmancode.
@@ -54,7 +77,7 @@ func DefaultPath() (string, error) {
 	return filepath.Join(dir, "config.json"), nil
 }
 
-// Load reads and validates a global config file.
+// Load reads, migrates, and validates a global config file.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -122,37 +145,141 @@ func Save(path string, cfg *Config) error {
 	return nil
 }
 
-// Validate checks schema version and identifier safety.
+// Validate checks schema version, defaults, and directory pointers.
 func (c Config) Validate() error {
 	if c.Version != Version {
 		return fmt.Errorf("%w: got %d, want %d", ErrUnsupportedVersion, c.Version, Version)
 	}
-	if c.DefaultEnvironment != "" {
-		return validateName("default_environment", c.DefaultEnvironment)
-	}
-	return nil
-}
-
-// ActiveEnvironment returns the globally selected environment name.
-func (c Config) ActiveEnvironment() (string, error) {
-	if c.DefaultEnvironment == "" {
-		return "", ErrNoActiveEnvironment
-	}
-	return c.DefaultEnvironment, nil
-}
-
-// SetActiveEnvironment changes the globally selected environment.
-func (c *Config) SetActiveEnvironment(name string) error {
-	if err := validateName("environment", name); err != nil {
+	if err := validateName("defaults.provider", c.Defaults.Provider); err != nil {
 		return err
 	}
-	c.DefaultEnvironment = name
+	switch c.Defaults.Provider {
+	case "podman", "docker":
+	default:
+		return fmt.Errorf("unsupported default provider %q", c.Defaults.Provider)
+	}
+	if err := validateName("defaults.agent", c.Defaults.Agent); err != nil {
+		return err
+	}
+	if c.Defaults.Agent != "opencode" {
+		return fmt.Errorf("unsupported default agent %q", c.Defaults.Agent)
+	}
+	if err := image.Validate(c.Defaults.Image); err != nil {
+		return fmt.Errorf("defaults.image: %w", err)
+	}
+	if err := ValidateNetwork(c.Defaults.Network); err != nil {
+		return fmt.Errorf("defaults.network: %w", err)
+	}
+	for dir, name := range c.DirectoryEnvironments {
+		if err := ValidateDirectoryKey(dir); err != nil {
+			return fmt.Errorf("directory_environments key: %w", err)
+		}
+		if err := ValidateEnvironmentName(name); err != nil {
+			return fmt.Errorf("directory_environments[%q]: %w", dir, err)
+		}
+	}
 	return nil
 }
 
-// ClearActiveEnvironment removes the global selection.
-func (c *Config) ClearActiveEnvironment() {
-	c.DefaultEnvironment = ""
+// ValidateNetwork checks the only creation-time network modes in v1.
+func ValidateNetwork(mode string) error {
+	if mode != "default" && mode != "host" {
+		return fmt.Errorf("unsupported network mode %q; supported: default, host", mode)
+	}
+	return nil
+}
+
+// ValidateDirectoryKey checks a canonical absolute path used as a config key.
+func ValidateDirectoryKey(value string) error {
+	if !filepath.IsAbs(value) || filepath.Clean(value) != value {
+		return fmt.Errorf("directory %q must be a clean absolute path", value)
+	}
+	if strings.ContainsRune(value, 0) {
+		return fmt.Errorf("directory %q contains invalid characters", value)
+	}
+	for _, part := range strings.Split(filepath.ToSlash(value), "/") {
+		if part == ".." {
+			return fmt.Errorf("directory %q contains parent traversal", value)
+		}
+	}
+	return nil
+}
+
+// ValidateEnvironmentName checks names safe for config files and container
+// suffixes. Docker-style adjective_animal names are allowed.
+func ValidateEnvironmentName(name string) error {
+	if name == "" {
+		return errors.New("environment name must not be empty")
+	}
+	if len(name) > 64 {
+		return errors.New("environment name must be 64 characters or fewer")
+	}
+	for i, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+		case r == '_' || r == '-':
+			if i == 0 || i == len(name)-1 {
+				return fmt.Errorf("environment name %q must start and end with a letter or digit", name)
+			}
+		default:
+			return fmt.Errorf("environment name %q allows only lowercase letters, digits, '_' and '-'", name)
+		}
+	}
+	return nil
+}
+
+// SetDefaults updates validated global defaults.
+func (c *Config) SetDefaults(defaults Defaults) error {
+	candidate := *c
+	candidate.Defaults = defaults
+	if err := candidate.Validate(); err != nil {
+		return err
+	}
+	c.Defaults = defaults
+	return nil
+}
+
+// SetDirectoryEnvironment records the last-used/selected environment for a
+// canonical directory.
+func (c *Config) SetDirectoryEnvironment(dir, name string) error {
+	if err := ValidateDirectoryKey(dir); err != nil {
+		return err
+	}
+	if err := ValidateEnvironmentName(name); err != nil {
+		return err
+	}
+	if c.DirectoryEnvironments == nil {
+		c.DirectoryEnvironments = make(map[string]string)
+	}
+	c.DirectoryEnvironments[dir] = name
+	return nil
+}
+
+// DirectoryEnvironment returns the stored environment for a canonical dir.
+func (c Config) DirectoryEnvironment(dir string) (string, error) {
+	name, ok := c.DirectoryEnvironments[dir]
+	if !ok {
+		return "", fmt.Errorf("%w: %s", ErrNoDirectoryEnvironment, dir)
+	}
+	return name, nil
+}
+
+// ClearDirectoryEnvironment removes one directory pointer.
+func (c *Config) ClearDirectoryEnvironment(dir string) {
+	delete(c.DirectoryEnvironments, dir)
+}
+
+// ClearEnvironmentReferences removes every pointer that names the environment.
+// It returns the number of removed pointers.
+func (c *Config) ClearEnvironmentReferences(name string) int {
+	removed := 0
+	for dir, selected := range c.DirectoryEnvironments {
+		if selected == name {
+			delete(c.DirectoryEnvironments, dir)
+			removed++
+		}
+	}
+	return removed
 }
 
 // UnknownFields returns a copy of preserved fields from a future config version.
@@ -175,15 +302,39 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return err
 	}
+	*c = Config(decoded)
 
-	c.Version = decoded.Version
-	c.DefaultEnvironment = decoded.DefaultEnvironment
+	legacy := decoded.Version == 1
+	if legacy {
+		// A v1 global active environment cannot be mapped to a directory
+		// safely. Preserve the field as unknown and start with clean defaults.
+		fresh := New()
+		c.Defaults = fresh.Defaults
+		c.DirectoryEnvironments = fresh.DirectoryEnvironments
+		c.Version = Version
+	}
+	if c.DirectoryEnvironments == nil {
+		c.DirectoryEnvironments = make(map[string]string)
+	}
+	if c.Defaults.Provider == "" {
+		c.Defaults.Provider = "podman"
+	}
+	if c.Defaults.Agent == "" {
+		c.Defaults.Agent = "opencode"
+	}
+	if c.Defaults.Image == "" {
+		c.Defaults.Image = image.Default()
+	}
+	if c.Defaults.Network == "" {
+		c.Defaults.Network = "default"
+	}
+
 	c.unknown = make(map[string]json.RawMessage)
+	known := map[string]bool{
+		"version": true, "defaults": true, "directory_environments": true,
+	}
 	for key, value := range raw {
-		switch key {
-		case "version", "default_environment":
-			continue
-		default:
+		if !known[key] {
 			c.unknown[key] = value
 		}
 	}
@@ -191,29 +342,22 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 }
 
 func (c Config) MarshalJSON() ([]byte, error) {
-	fields := make(map[string]json.RawMessage, len(c.unknown)+2)
-	for key, value := range c.unknown {
-		fields[key] = value
-	}
-
-	version, err := json.Marshal(c.Version)
+	type plain Config
+	encoded, err := json.Marshal(plain(c))
 	if err != nil {
 		return nil, err
 	}
-	fields["version"] = version
-
-	if c.DefaultEnvironment != "" {
-		name, err := json.Marshal(c.DefaultEnvironment)
-		if err != nil {
-			return nil, err
-		}
-		fields["default_environment"] = name
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		return nil, err
 	}
-
+	for key, value := range c.unknown {
+		fields[key] = value
+	}
 	return json.Marshal(fields)
 }
 
-// ValidateName checks that a value is a safe, simple identifier.
+// ValidateName checks that a generic identifier is non-empty and safe.
 func ValidateName(field, value string) error {
 	return validateName(field, value)
 }
