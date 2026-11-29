@@ -2,16 +2,16 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Draft — awaiting review |
+| Status | Accepted — directory launcher redesign |
 | Role in SDD | **What / why** artifact. Design is in `SDD.md`; ordered work is in `tasks.md`. |
 
 Requirements use EARS form: `WHEN <event/condition> THE SYSTEM SHALL <behavior>`. IDs match the traceability matrix in `SDD.md` §7. Implementation detail belongs in `SDD.md`, not here.
 
 ## Scope
 
-A Go CLI that manages persistent, isolated development environments for AI coding agents. v1 supports OpenCode as the agent and Podman as the sandbox provider. An environment is independent of any language, framework, or repository.
+A Go CLI that opens AI coding agents in persistent, isolated development environments. v1 supports OpenCode as the agent and Podman as the sandbox provider. A canonical host directory is a **volume scope**: it may have several environments, each with its own persistent container. `opodmancode CAMINHO` reopens the last-used environment for that directory or creates one on first use.
 
-**Out of scope:** Docker and other agents/providers as advertised options; full MCP management; automatic host credential sharing; disposable containers for normal execution; unrestricted image choice.
+**Out of scope:** Docker as an executable provider; other agents/providers; disposable containers; host credential sharing; state volumes and container recreation; network policy, `ports`, or outbound enforcement; writing to or deleting files in the host project directory.
 
 ## Requirements
 
@@ -23,53 +23,70 @@ A Go CLI that manages persistent, isolated development environments for AI codin
 
 Verified by U-04, U-05.
 
-### R-02 — Persistent reusable environments
+### R-02 — Persistent directory-scoped environments
 
-- WHEN an environment is used repeatedly, THE SYSTEM SHALL reuse the same persistent sandbox instead of creating a new one per command.
-- WHEN an environment is stopped and started, THE SYSTEM SHALL preserve installed packages, agent configuration, user-installed tools, and writable filesystem state.
+- WHEN an environment is used repeatedly, THE SYSTEM SHALL reuse the same persistent container instead of creating one per command.
+- WHEN an environment is rooted at a canonical directory, THE SYSTEM SHALL consider it available for that directory and every descendant directory.
+- WHEN an environment is stopped and started, THE SYSTEM SHALL preserve its container writable layer, including installed agent files and user tools.
 - WHEN an environment is created, THE SYSTEM SHALL assign it a unique stable id independent of its human-readable name.
 
-Verified by U-02, I-01, I-02, I-03, I-10.
+Verified by U-02, U-13, U-15, I-01, I-02, I-03, I-10, I-13.
 
 ### R-03 — Security by default
 
-- WHEN no explicit authorization exists, THE SYSTEM SHALL deny host filesystem access and host credential access.
+- WHEN a directory is supplied to launch or create, THE SYSTEM SHALL treat that explicit path as authorization for that environment only.
 - WHEN an operation touches a container, THE SYSTEM SHALL manage only containers positively identified as owned by Opodman Code.
-- WHEN a destructive operation is requested, THE SYSTEM SHALL require explicit user consent.
+- WHEN `env rm` is requested, THE SYSTEM SHALL require explicit confirmation and SHALL remove only the owned container and its environment config.
+- THE SYSTEM SHALL NOT modify, create, or delete files in the host project directory.
 
-Verified by U-07, U-08, I-07, I-08, I-11; v1 makes no network restriction claim (ADR-0005); reviewed against OV-01.
+Verified by U-07, U-08, U-13, I-07, I-08, I-11, I-14; v1 makes no network restriction claim (ADR-0005); reviewed against OV-01.
 
-### R-04 — First-run setup
+### R-04 — Creation-time configuration
 
-- WHEN the application is run for the first time, THE SYSTEM SHALL guide the user through selecting an agent and a sandbox provider from supported options only.
-- WHEN setup completes, THE SYSTEM SHALL verify dependencies and provider runtime, prepare the image/artifacts, install and configure the agent inside the sandbox, save global configuration, and print a summary.
-- WHEN a required dependency is missing, THE SYSTEM SHALL provide installation guidance and SHALL NOT install host software silently.
-- WHEN the user invokes `init`, THE SYSTEM SHALL make the setup wizard available again.
+- WHEN a new environment is needed and a TTY is present, THE SYSTEM SHALL prompt for agent, image, and network mode with global defaults pre-filled.
+- WHEN creation flags are supplied, THE SYSTEM SHALL skip the corresponding prompts.
+- WHEN no TTY is present, THE SYSTEM SHALL use global defaults without prompting.
+- WHEN an unsupported provider preference is selected, THE SYSTEM SHALL fail explicitly before creating a container.
+- WHEN no name is supplied, THE SYSTEM SHALL generate a unique adjective-plus-animal name and SHALL accept `--name` as an override.
 
-Verified by U-10, I-01.
+Verified by U-10, U-13, U-14, U-16; storage decision is recorded in ADR-0006, ADR-0007 and ADR-0008.
 
 ### R-05 — CLI surface
 
-- WHEN a user invokes a documented command in `SDD.md` §4.7, THE SYSTEM SHALL accept it in both interactive and non-interactive contexts.
-- WHEN a command is invoked without `--env`, THE SYSTEM SHALL use the globally active environment.
+- WHEN a user invokes `opodmancode` without arguments, THE SYSTEM SHALL print help.
+- WHEN a user invokes `opodmancode CAMINHO` or `opodmancode .`, THE SYSTEM SHALL launch the agent in that directory.
+- WHEN a user invokes a documented command, THE SYSTEM SHALL accept it in interactive and non-interactive forms.
 - WHEN `--env` is supplied, THE SYSTEM SHALL use that environment for the command only.
+- WHEN `env use NAME [CAMINHO]` is invoked, THE SYSTEM SHALL change the environment used for that canonical directory and report the new selection.
+- WHEN `env ls [CAMINHO]` or its alias `env list [CAMINHO]` is invoked, THE SYSTEM SHALL list the environments covering that directory (or all environments when no path is given) and mark the one in use with a visible `current` indicator.
+- WHEN `--env` is supplied to `env ls/list`, THE SYSTEM SHALL mark that override as `current` for the command only.
+- WHEN `whoami [CAMINHO]` is invoked, THE SYSTEM SHALL report the selected environment, its name, root directory, mapped workdir, selection source, and sandbox status.
+- THE SYSTEM SHALL expose `env rm NAME --force` and its alias `env remove NAME --force` for explicit environment removal.
+- THE SYSTEM SHALL NOT register `init`, `setup`, `auth`, `completion`, `volumes`, `env recreate`, `env current`, or `ports`.
 
-Verified by U-10; `ports` is not part of the v1 CLI (ADR-0005).
+Verified by U-10, U-15, U-17; `ports` remains absent under ADR-0005.
 
-### R-06 — Active environment selection
+### R-06 — Covering-directory environment selection
 
-- WHEN `env use NAME` is invoked for an existing environment, THE SYSTEM SHALL persist that selection globally.
-- WHEN `env use NAME` is invoked, THE SYSTEM SHALL NOT create, start, stop, or restart any sandbox.
-- WHEN the active environment no longer exists, THE SYSTEM SHALL display a clear error and request a new selection.
-- WHEN the active environment is removed, THE SYSTEM SHALL require selecting another environment or explicitly clearing the selection.
-- WHEN `--env` overrides selection, THE SYSTEM SHALL NOT mutate the global selection.
+- WHEN a directory has environments, THE SYSTEM SHALL reopen the last-used one for that directory unless an override is supplied.
+- WHEN no environment is rooted at a directory but one covers an ancestor, THE SYSTEM SHALL select the environment from the deepest covering directory and map the target into `/workspace`.
+- WHEN several environments cover the deepest scope and no default is stored, THE SYSTEM SHALL list the candidates, leave no `current` row, and require `env use NAME [CAMINHO]` instead of guessing.
+- WHEN `env use NAME [CAMINHO]` is invoked, THE SYSTEM SHALL persist that choice as the last-used environment for the canonical directory, provided NAME covers it.
+- WHEN `env use NAME [CAMINHO]` is invoked, THE SYSTEM SHALL NOT create, start, stop, or restart any sandbox.
+- WHEN a launch selects an environment, THE SYSTEM SHALL record that choice as the last-used environment for the canonical target directory.
+- WHEN `--env` overrides selection, THE SYSTEM SHALL NOT mutate the stored last-used pointer.
+- WHEN a stored pointer is stale, THE SYSTEM SHALL report an actionable error and SHALL NOT silently select another environment; `env ls/list` SHALL still print the available candidates before returning that error.
+- WHEN no environment covers a directory, THE SYSTEM SHALL create one for that directory or report that clearly, and SHALL NOT fall back to an unrelated environment.
+- WHEN covering environments are listed, THE SYSTEM SHALL mark the selected one as `current` without modifying the stored selection.
 
-Verified by U-02, U-03.
+Verified by U-02, U-03, U-13, U-15, U-17; ADR-0008 records the precedence.
 
 ### R-07 — SandboxProvider contract
 
-- WHEN the core requests sandbox lifecycle work, THE SYSTEM SHALL expose create, start, stop, restart, remove, inspect, exec, shell, availability, and state volume/mount configuration through `SandboxProvider`.
+- WHEN the core requests sandbox lifecycle work, THE SYSTEM SHALL expose create, start, stop, restart, remove, inspect, exec, shell, availability, mount, and network-mode configuration through `SandboxProvider`.
 - WHEN a provider cannot support an operation, THE SYSTEM SHALL report it explicitly rather than silently no-op.
+- WHEN a sandbox is attached or removed for an environment, THE SYSTEM SHALL verify every expected ownership label against that environment config; a mismatch SHALL be a distinct error and SHALL NOT be treated as an absent container or authorize removal.
+- THE SYSTEM SHALL NOT expose a state-volume operation through the contract.
 
 Verified by U-04; the contract has no network-rule field (ADR-0005).
 
@@ -77,58 +94,61 @@ Verified by U-04; the contract has no network-rule field (ADR-0005).
 
 - WHEN Podman is used, THE SYSTEM SHALL invoke its CLI through `os/exec`, prefer rootless operation, and verify availability before lifecycle actions.
 - WHEN a managed container is created, THE SYSTEM SHALL label it with `app=opodmancode`, `managed-by=opodmancode`, `environment-id`, `environment-name`, and version.
+- WHEN the optional host network mode is selected, THE SYSTEM SHALL pass `--network host` at creation.
 - WHEN discovering containers, THE SYSTEM SHALL use labels and SHALL NOT stop, modify, or remove unrelated containers.
+- WHEN a labelled container's identity differs from the environment config, THE SYSTEM SHALL return an ownership mismatch error and SHALL NOT create, start, stop, or remove it.
 
-Verified by I-01…I-06, I-11.
+Verified by U-12, U-16, I-01…I-06, I-11, I-12, I-14.
 
 ### R-09 — Agent contract and OpenCode
 
 - WHEN an agent is installed, THE SYSTEM SHALL install, configure, version-check, and launch it inside the sandbox, never on the host.
-- WHEN OpenCode is launched, THE SYSTEM SHALL use the requested working directory and forward arguments and terminal I/O.
-- WHEN authentication is configured, THE SYSTEM SHALL require a deliberate in-environment mechanism and SHALL NOT copy host credentials automatically.
+- WHEN OpenCode is launched, THE SYSTEM SHALL use the mounted working directory and forward arguments and terminal I/O.
+- WHEN authentication is needed, THE SYSTEM SHALL use OpenCode's own login inside the sandbox, reached through the agent, `shell`, or `exec`, and SHALL NOT copy host credentials automatically.
+- THE SYSTEM SHALL NOT register an `auth` command.
 
-Verified by I-06; authentication mechanism is recorded in ADR-0003 (in-sandbox login only).
+Verified by U-10 and I-06; ADR-0009 supersedes ADR-0003's CLI mechanism while retaining its in-sandbox principle.
 
 ### R-10 — Lifecycle flow
 
-- WHEN an agent command runs, THE SYSTEM SHALL resolve env, load config, resolve adapters, verify provider, then create / start / reuse the sandbox, ensure the agent is ready, and execute.
+- WHEN an agent command runs, THE SYSTEM SHALL resolve the directory, resolve or create its environment, resolve adapters, verify provider, then create / start / reuse the sandbox, ensure the agent is ready, and execute.
 - WHEN an agent command runs, THE SYSTEM SHALL NOT create a disposable container or use automatic container removal.
 
-Verified by I-01, I-02, I-03.
+Verified by I-01, I-02, I-03, I-12.
 
-### R-11 — Recreation and migration
+### R-11 — Container-only removal and legacy isolation
 
-- WHEN mount, image, or other immutable container configuration changes, THE SYSTEM SHALL require explicit consent before recreation.
-- WHEN state preservation is claimed after recreation, THE SYSTEM SHALL prove it with a passing migration test.
-- WHEN a destructive operation is declined by the user, THE SYSTEM SHALL leave the existing container and its state untouched.
+- WHEN `env rm NAME --force` or `env remove NAME --force` is invoked, THE SYSTEM SHALL remove only the environment's owned container and config and SHALL clear every stored pointer to NAME.
+- WHEN a legacy environment from the state-volume design exists, THE SYSTEM SHALL leave it untouched and SHALL NOT select it automatically.
+- WHEN an immutable environment setting needs to change, THE SYSTEM SHALL require creating another environment instead of recreating the container.
 
-Verified by I-12 and I-13.
+Verified by U-13, U-17, I-14; ADR-0006 supersedes ADR-0004.
 
-### R-12 — Mount authorization
+### R-12 — Directory mount
 
-- WHEN a project directory is launched, THE SYSTEM SHALL canonicalize its absolute path and authorize it only for the active environment.
-- WHEN the directory is not authorized, THE SYSTEM SHALL explain the situation and provide the `volumes add` command rather than mounting it.
-- WHEN a path contains symlinks, parent traversal, overlaps, nonexistent components, or destination conflicts, THE SYSTEM SHALL reject it.
-- WHEN an environment authorizes a directory, THE SYSTEM SHALL NOT authorize it in other environments automatically.
-- WHEN sensitive host paths (home, SSH, cloud credentials, browser profiles, password stores) are considered, THE SYSTEM SHALL NOT mount them automatically.
+- WHEN an environment is created for a directory, THE SYSTEM SHALL resolve symlinks to a canonical absolute path and mount it at `/workspace` for that environment.
+- WHEN a covered descendant is used, THE SYSTEM SHALL map it to `/workspace/<relative>` and SHALL reject a path that escapes the environment root.
+- WHEN the path contains parent traversal, whether relative (`../repo`) or absolute (`/tmp/../etc`), or nonexistent components, THE SYSTEM SHALL reject it; the only supported mount destination is `/workspace`, so overlap and reserved-destination conflicts cannot arise.
+- WHEN sensitive host paths (home root, SSH, cloud credentials, browser profiles, password stores) are supplied, THE SYSTEM SHALL reject them unless the user explicitly chooses that project directory.
+- THE SYSTEM SHALL NOT provide `volumes add` guidance because there is no separate authorization step.
 
-Verified by U-07, U-08, I-07, I-08.
+Verified by U-07, U-08, U-15, I-07, I-08.
 
-### R-21 — State volume storage
+### R-21 — Container-local persistence
 
-- WHEN an environment is created, THE SYSTEM SHALL allocate a labelled state volume mounted at `/state`.
-- WHEN an agent or user tool is installed, THE SYSTEM SHALL store its binaries, configuration, credentials, caches, and tool prefixes on that volume and pass volume-backed `HOME`, `XDG_*`, and `PATH` to commands and shells.
-- WHEN a declarative package manifest is configured, THE SYSTEM SHALL apply it idempotently through the agent adapter after container recreation.
+- WHEN an environment is created, THE SYSTEM SHALL NOT allocate a state volume or mount `/state`.
+- WHEN an agent or user tool is installed, THE SYSTEM SHALL store it in the container writable layer and pass normal `HOME`/`XDG_*`/`PATH` values to commands and shells.
+- WHEN the environment is removed, THE SYSTEM SHALL discard container-local data and SHALL NOT claim it was preserved.
 
-Verified by U-12 and I-13; storage decision is recorded in ADR-0004.
+Verified by U-13, I-10, I-12; ADR-0006 supersedes ADR-0004.
 
 ### R-14 — Configuration and secrets
 
-- WHEN configuration is loaded or written, THE SYSTEM SHALL validate version, identifiers, required fields, paths, mounts, state volume names, and duplicate ids.
+- WHEN configuration is loaded or written, THE SYSTEM SHALL validate version, identifiers, required fields, paths, mounts, network mode, duplicate ids, provider preference, and global defaults.
 - WHEN configuration contains unknown fields, THE SYSTEM SHALL preserve them if discarding them could destroy future-version data.
 - WHEN secrets are handled, THE SYSTEM SHALL NOT store tokens/keys/passwords in plaintext config or expose them in logs.
 
-Verified by U-01 and code review; legacy `network` fields are preserved but ignored (ADR-0005).
+Verified by U-01, U-13, U-14 and code review; legacy `network` and `state_volume` fields are preserved but ignored.
 
 ### R-15 — Process execution
 
@@ -147,24 +167,23 @@ Verified by U-04, U-05.
 
 ### R-17 — Errors and explicit behavior
 
-- WHEN a precondition fails, THE SYSTEM SHALL emit an actionable error naming the failing dependency, environment, container, mount, or command.
+- WHEN a precondition fails, THE SYSTEM SHALL emit an actionable error naming the failing dependency, environment, container, directory, or command.
 - WHEN ambiguity exists, THE SYSTEM SHALL ask or fail explicitly and SHALL NOT fall back to another environment, agent, or provider.
 
-Verified by U-10 and failure-path review in `SDD.md` §4.8.
+Verified by U-10, U-11, U-14 and failure-path review in `SDD.md` §4.8.
 
 ### R-18 — Verification strategy
 
 - WHEN unit tests run, THE SYSTEM SHALL require no Podman installation.
-- WHEN Podman integration tests run, THE SYSTEM SHALL gate them separately and cover persistence, reuse, mounts, state volumes, and ownership.
+- WHEN Podman integration tests run, THE SYSTEM SHALL gate them separately and cover persistence, reuse, directory mounts, ownership, network mode, and container-only removal.
 
-Verified by U-01…U-08, U-10…U-12 and I-01…I-08, I-10…I-13; no network restriction test is claimed (ADR-0005).
+Verified by U-01…U-08, U-10…U-14, U-17 and I-01…I-08, I-10…I-14; no network restriction test is claimed (ADR-0005).
 
 ### R-19 — Selectable base images
 
 - WHEN an environment is created, THE SYSTEM SHALL allow selecting a supported base image from the validated set defined in ADR-0002 (Debian default or Alpine in v1).
 - WHEN an image is selected, THE SYSTEM SHALL validate it against the supported set and pin a concrete tag or digest.
 - WHEN an agent is installed, THE SYSTEM SHALL handle distribution-specific package/runtime differences inside the agent adapter.
-- WHEN an image changes on an existing environment, THE SYSTEM SHALL follow R-11.
 
 Verified by U-06; supported set/default are recorded in ADR-0002.
 
@@ -172,6 +191,31 @@ Verified by U-06; supported set/default are recorded in ADR-0002.
 
 - WHEN provider availability is checked, THE SYSTEM SHALL detect Podman first.
 - WHEN Docker is installed, THE SYSTEM SHALL detect and report it as an unsupported diagnostic only.
-- WHEN Podman is missing, THE SYSTEM SHALL fail with actionable guidance and SHALL NOT silently fall back to Docker.
+- WHEN Podman is missing, THE SYSTEM SHALL fail with actionable guidance and SHALL NOT silently fall back to Docker, even if Docker is stored as a preference.
 
-Verified by U-11.
+Verified by U-11, U-14.
+
+### R-22 — Global config defaults
+
+- WHEN `config` is invoked, THE SYSTEM SHALL display the effective provider, agent, image, and network defaults.
+- WHEN `config provider|agent|image|network` is invoked, THE SYSTEM SHALL update only global defaults.
+- WHEN a default is used for creation, THE SYSTEM SHALL validate it before creating a container.
+
+Verified by U-01, U-14, U-10; ADR-0007 records the decision.
+
+### R-23 — Creation-time network mode
+
+- WHEN an environment is created, THE SYSTEM SHALL select Podman default networking unless `--network host` is supplied.
+- WHEN host networking is selected, THE SYSTEM SHALL pass it to Podman at creation and record it in the environment config.
+- WHEN network mode needs to change, THE SYSTEM SHALL require creating another environment.
+- THE SYSTEM SHALL NOT introduce network rules, port commands, or outbound enforcement.
+
+Verified by U-13, U-14, I-12; ADR-0005 and ADR-0006 record the scope.
+
+### R-24 — Environment identity and metadata
+
+- WHEN an environment is stored, THE SYSTEM SHALL record its name, stable id, canonical root directory, effective `/workspace` mount, and creation metadata (agent, provider, image, and network).
+- WHEN a managed container is created, THE SYSTEM SHALL mirror the environment's name, id, directory, mount, and metadata as ownership/inspection labels.
+- WHEN `env ls` or `whoami` is invoked, THE SYSTEM SHALL present the stored name and metadata without modifying it.
+
+Verified by U-13, U-15, U-16, I-12; ADR-0008 records the naming and metadata model.

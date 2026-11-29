@@ -1,8 +1,15 @@
 # Opodman Code
 
-A modular Go CLI for managing persistent, isolated development environments in which AI coding agents run.
+A Go CLI that opens AI coding agents in persistent, isolated environments tied to host directories. v1 supports **OpenCode + Podman** only.
 
-**Status: implementation complete through Phase 6; hardening and final verification remain.** The CLI, persistent Podman/OpenCode environments, mount authorization, state volumes, and consent-gated recreation are in place. Work follows a spec-driven development (SDD) loop: requirements → design → tasks → implementation.
+The main workflow is intentionally short:
+
+```sh
+cd "$HOME/projects/myapp"
+opodmancode .
+```
+
+On first use, Opodman Code creates a named environment for that directory and opens OpenCode inside its persistent container. Later launches reuse the same container.
 
 ## Documentation
 
@@ -10,11 +17,10 @@ A modular Go CLI for managing persistent, isolated development environments in w
 | --- | --- | --- |
 | Agent rules | How sessions must work here | [`AGENTS.md`](AGENTS.md) |
 | Requirements | What to build and why, with testable EARS criteria | [`specs/requirements.md`](specs/requirements.md) |
-| Design | How it will be built | [`SDD.md`](SDD.md) |
+| Design | How it is built | [`SDD.md`](SDD.md) |
 | Tasks | In what order, with done conditions | [`specs/tasks.md`](specs/tasks.md) |
 | Decisions | Why lasting choices were made | [`docs/adr/README.md`](docs/adr/README.md) |
-| Installation | Build, install, first environment, and testing instructions | [`docs/installation.md`](docs/installation.md) |
-| OpenCode harness | Default agent, commands, permission guards | [`opencode.json`](opencode.json), [`.opencode/`](.opencode/) |
+| Installation | Build, install, first launch, and testing instructions | [`docs/installation.md`](docs/installation.md) |
 
 ## Install
 
@@ -24,33 +30,121 @@ Requirements: Go 1.26.10+, Podman, and one supported image (`debian:12-slim` def
 go build -o opodmancode .
 mkdir -p "$HOME/.local/bin"
 install -m 0755 opodmancode "$HOME/.local/bin/opodmancode"
-opodmancode init
 ```
 
-Make sure `$HOME/.local/bin` is in your PATH. Then create and launch an environment:
+Make sure `$HOME/.local/bin` is in your PATH. There is no `init` or setup wizard: the global config is created on first use.
+
+## First launch
 
 ```sh
 mkdir -p "$HOME/projects/myapp"
-opodmancode env create development
-opodmancode env use development
-opodmancode volumes add "$HOME/projects/myapp"
-opodmancode env recreate development --yes
+cd "$HOME/projects/myapp"
+opodmancode .
+```
+
+With a TTY, the first launch prompts for agent, image, and network mode. Pass `--agent`, `--image`, `--network`, `--provider`, or `--name` to skip prompts; without a TTY the stored global defaults are used. Generated names look like `curious_otter` or `brave_panda`.
+
+An absolute path works from anywhere:
+
+```sh
 opodmancode "$HOME/projects/myapp"
 ```
 
-The `env recreate --yes` step applies the newly authorized mount to the container created by `env create`. See [`docs/installation.md`](docs/installation.md) for the full install, testing, troubleshooting, and uninstall guide.
+The directory is canonicalized and mounted read/write at `/workspace`. A descendant directory reuses the parent environment and maps to `/workspace/<relative>`:
 
-## What v1 will provide
+```sh
+opodmancode "$HOME/projects/myapp/services/api"
+# name: curious_otter
+# root directory: /home/.../myapp
+# working directory: /workspace/services/api
+```
 
-- One CLI for environment lifecycle, launch, shell, exec, and mount authorization.
-- Persistent environments with independently selected agent, sandbox provider, and base image (`debian:12-slim` default, `alpine:3.20` alternative).
-- OpenCode as the initial agent and Podman as the initial provider.
-- Explicit host-directory authorization; no v1 network policy or enforcement (containers use Podman default networking, [ADR-0005](docs/adr/0005-no-network-policy-in-v1.md)).
-- Runtime detection that prefers Podman and reports Docker as unsupported without falling back to it.
-- Least-privilege defaults: no automatic credential sharing, no disposable containers, no unowned containers.
+A successful inherited launch records that choice for the child directory. If several environments cover the same directory, `env use` makes the choice explicit.
 
-The central goal is a modular environment manager, not a wrapper around OpenCode or Podman.
+## Selecting, listing, and removing environments
+
+`env use` changes the environment used for a canonical directory. It never creates, starts, stops, or restarts a sandbox:
+
+```sh
+opodmancode env create "$HOME/projects/myapp" --name curious_otter
+opodmancode env create "$HOME/projects/myapp" --name brave_panda
+
+opodmancode env use brave_panda "$HOME/projects/myapp"
+# directory /home/.../myapp now uses brave_panda
+```
+
+`env ls CAMINHO` (alias: `env list CAMINHO`) lists every environment that covers that directory, including environments mounted at a parent directory. The environment currently used for that directory is marked `current` in the `IN USE` column:
+
+```sh
+opodmancode env ls "$HOME/projects/myapp"
+# NAME           DIRECTORY          WORKDIR     ...  IN USE
+# curious_otter  /home/.../myapp     /workspace  ...
+# brave_panda    /home/.../myapp     /workspace  ...  current
+```
+
+Without a path, `env ls`/`env list` lists all environments and marks the one used by `$PWD`. Use `whoami [CAMINHO]` for the full selection report (name, id, root directory, mapped workdir, selection source, and sandbox status). `--env NAME` overrides the choice for one command only, including `env ls`, and never changes the stored default. When several environments cover a directory and no default is stored, no row is marked `current`; run `env use NAME CAMINHO` to choose one.
+
+Removal is explicit and container-only:
+
+```sh
+opodmancode env rm brave_panda --force
+# alias: opodmancode env remove brave_panda --force
+```
+
+`env rm`/`env remove` deletes the managed container and its config file, clears every directory pointer to it, and leaves host project files untouched. Lifecycle commands are `env inspect NAME`, `env start NAME`, `env stop NAME`, and `env restart NAME`.
+
+## Everyday commands
+
+```sh
+opodmancode                                  # help
+opodmancode CAMINHO | .                      # launch or reuse the directory environment
+opodmancode --env NAME CAMINHO               # use NAME for this command only
+
+opodmancode env create CAMINHO [--name NAME] [--agent opencode] \
+  [--image debian:12-slim|alpine:3.20] [--network default|host]
+opodmancode env ls [CAMINHO]                 # all envs, or envs covering CAMINHO; marks "current"
+opodmancode env list [CAMINHO]               # alias of env ls
+opodmancode env use NAME [CAMINHO]           # change the environment used for a directory
+opodmancode env inspect NAME
+opodmancode env start NAME | stop NAME | restart NAME
+opodmancode env rm NAME --force              # remove the owned container + config
+opodmancode env remove NAME --force          # alias of env rm
+
+opodmancode whoami [CAMINHO]                 # name, id, root, workdir, selection source, status
+opodmancode shell [NAME]
+opodmancode exec [NAME] -- COMMAND [ARGS...]
+
+opodmancode config                           # show global defaults
+opodmancode config provider podman|docker
+opodmancode config agent opencode
+opodmancode config image debian:12-slim|alpine:3.20
+opodmancode config network default|host
+```
+
+Commands removed from v1: `init`, `setup`, `auth`, `completion`, `volumes`, `env recreate`, `env current`, and `ports`.
+
+## State, images, and networking
+
+- One labelled, persistent container per environment; stop/start preserves its writable layer.
+- There is no state volume and no `/state`. Agent binaries, config, credentials, caches, and user tools live in the container writable layer. OpenCode login happens inside the sandbox via the agent, `shell`, or `exec`; there is no `auth` command. `env rm`/`env remove` discards container-local state and never touches host project files.
+- Base image, provider, mount, and network mode are chosen at creation. Changing them means creating another environment; there is no recreation path.
+- v1 has no network rules or outbound enforcement. Containers use Podman default networking unless `--network host` is chosen at creation. See [ADR-0005](docs/adr/0005-no-network-policy-in-v1.md).
+- Docker may be stored with `config provider docker`, but v1 fails explicitly until a Docker adapter exists. Podman is preferred and there is no fallback.
 
 ## Development
 
-Implementation follows the phases in [`SDD.md`](SDD.md) §9 and the ordered tasks in [`specs/tasks.md`](specs/tasks.md). In OpenCode, the default `sdd` agent enforces that flow; use `/sdd.status`, `/sdd.task <id>`, and `/sdd.review`. Unit tests do not require Podman, and GitHub Actions runs them on push/PR. Podman integration tests are separate and gated. When behavior changes, update the owning artifact in the same change.
+Unit tests need no Podman:
+
+```sh
+go test ./...
+go vet ./...
+go build ./...
+```
+
+Gated Podman integration tests:
+
+```sh
+go test -tags=integration ./...
+```
+
+Implementation follows [`SDD.md`](SDD.md) §9 and [`specs/tasks.md`](specs/tasks.md). In OpenCode, the default `sdd` agent enforces that flow; use `/sdd.status`, `/sdd.task <id>`, and `/sdd.review`. When behavior changes, update the owning artifact in the same change.

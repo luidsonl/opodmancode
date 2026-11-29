@@ -2,19 +2,19 @@
 
 | Field | Value |
 | --- | --- |
-| Status | In progress — implementation complete through Phase 6; hardening and final verification pending |
+| Status | Complete — directory launcher, discovery/removal UX, final review fixes, and auth-spec alignment implemented and verified |
 | Role in SDD | **Ordered work** artifact. Requirements: `requirements.md`. Design: `SDD.md`. |
 
 Rules: one task at a time, in dependency order; add unit tests when behavior is testable without Podman; `[x]` only when the done condition and verification ids pass; update the owning artifact in the same change; write an ADR before treating an SDD §8 question as decided; append follow-up tasks instead of silently widening scope. Requirement ids reference `requirements.md`; U/I ids reference `SDD.md` §10.
 
 ## Phase 0 — Resolve blocking questions
 
-- [x] T-00 Resolve Q-03 (supported base images + default), Q-05 (compatibility model), Q-04 (in-sandbox auth), Q-02 (migration strategy), Q-01 (network enforcement) as needed by their phase. **Done:** Q-05 ADR-0001; Q-03 ADR-0002; Q-04 ADR-0003; Q-02 ADR-0004 (state volume + consent-gated recreation; tools on `/state`, core image only in container); Q-01 ADR-0005 (no v1 rule model, `ports` commands, or enforcement; Podman default networking). Affected artifacts updated.
+- [x] T-00 Resolve Q-03 (supported base images + default), Q-05 (compatibility model), Q-04 (in-sandbox auth), Q-02 (persistence strategy), Q-01 (network enforcement), Q-06 (global defaults), Q-07 (inheritance/selection/names) as needed by their phase. **Done:** Q-05 ADR-0001; Q-03 ADR-0002; Q-04 ADR-0009 (supersedes ADR-0003's CLI mechanism); Q-01 ADR-0005; Q-02 ADR-0006 supersedes ADR-0004; Q-06 ADR-0007; Q-07 ADR-0008 (nearest covering directory, explicit defaults, `whoami`, animal names, environment metadata). Affected artifacts updated.
 
 ## Phase 1 — Foundation (depends on T-00 for Q-03/Q-05)
 
 - [x] T-01 Initialize Go module and Cobra root command. Refs R-05. **Done:** `go build ./...` and `go test ./...` pass; U-10 covers root parsing.
-- [ ] T-01A Add GitHub Actions unit-test workflow using `go-version-file: go.mod`. Refs R-18. Depends on T-01. **Progress:** workflow added and YAML validated. **Done:** push/PR run `go test ./...` with no Podman dependency; integration tests stay gated.
+- [x] T-01A Add GitHub Actions unit-test workflow using `go-version-file: go.mod`. Refs R-18. Depends on T-01. **Done:** `.github/workflows/test.yml` runs `go test ./...` on push/PR with no Podman dependency; integration tests stay gated.
 - [x] T-01B Implement runtime detection module: probe Podman first, report Docker as unsupported, no fallback. Refs R-20. Depends on T-01. **Done:** U-11 passes with injected probes, without Podman or Docker.
 - [x] T-02 Implement versioned global config load/write/validate with unknown-field preservation. Refs R-06, R-14. **Done:** U-01 (round trip, version mismatch, unknown fields) and U-03 (active selection) pass.
 - [x] T-03 Define `Agent`, `SandboxProvider`, and supporting types in core packages. Refs R-01, R-07, R-09. **Done:** U-04 interface tests pass; core packages import no adapters.
@@ -35,11 +35,11 @@ Rules: one task at a time, in dependency order; add unit tests when behavior is 
 - [x] T-11 Implement terminal/TTY forwarding and actionable provider errors. Refs R-15, R-17. **Done:** I-04, I-05 pass with gated Podman exec; unit tests cover auto/forced TTY, stdio forwarding, and provider-error context; §4.8 failure paths updated.
 - [x] T-10A Implement labelled state volume lifecycle and attach it at sandbox creation. Refs R-02, R-08, R-11. Depends on T-07A. **Done:** U-12 passes in `internal/sandbox/podman/lifecycle_test.go` and `internal/environment/manager_test.go`: argv-only volume create/inspect/remove, ownership labels enforced, foreign volumes rejected, state mount present in `SandboxConfig`; gated I-13 proves persistence across container recreation.
 
-## Phase 4 — OpenCode integration (depends on Phase 3; Q-04 resolved in ADR-0003)
+## Phase 4 — OpenCode integration (depends on Phase 3; Q-04 resolved in ADR-0009, superseding ADR-0003's CLI mechanism)
 
 - [x] T-12 Implement in-sandbox OpenCode install, verification, configure, version, and launch. Refs R-09. **Done:** I-06 passes with a real persistent container; unit tests cover Debian/Alpine install steps, skip-if-present, configure, version, argv/stdio launch, manager ensure/launch, and CLI launch forms.
-- [x] T-13 Implement deliberate in-environment auth guidance/mechanism. Refs R-09. **Done:** ADR-0003 linked; `auth` prints adapter-owned instructions and opens an interactive shell; unit tests prove no credential injection and no host credential paths.
-- [x] T-12A Store OpenCode binary, config, credentials, caches, and user tool prefixes on `/state`; keep only core image + bootstrap prerequisites in the container layer. Refs R-09, R-11, R-19, R-21. Depends on T-10A. **Done:** U-12 passes in `internal/agent/opencode/opencode_test.go`, `internal/environment/manager_test.go`, and `cmd/exec_test.go`: volume-backed paths in install/configure/launch/auth, `HOME`/`XDG_*`/tool prefixes propagated to commands and shells, declarative package manifest applied idempotently per container; gated I-13 proves tools and config survive recreation.
+- [x] T-13 Implement deliberate in-environment auth guidance/mechanism. Refs R-09. **Historical/superseded by ADR-0009:** ADR-0003's `auth` command was removed with the setup-era CLI; no `auth` command is registered in v1. Its in-sandbox principle remains, and login happens through OpenCode via `shell`/`exec`; tests still prove no credential injection and no host credential paths.
+- [x] T-12A Store OpenCode binary, config, credentials, caches, and user tool prefixes on `/state`; keep only core image + bootstrap prerequisites in the container layer. Refs R-09, R-11, R-19, R-21. Depends on T-10A. **Done:** U-12 passes in `internal/agent/opencode/opencode_test.go`, `internal/environment/manager_test.go`, and `cmd/exec_test.go`: historical volume-backed paths in install/configure/launch, `HOME`/`XDG_*`/tool prefixes propagated to commands and shells, declarative package manifest applied idempotently per container; gated I-13 proved tools and config survived recreation. This task is superseded by ADR-0006; there is no state volume and no `auth` command.
 
 ## Phase 5 — Filesystem authorization (depends on Phase 3; T-00 for Q-02)
 
@@ -49,16 +49,42 @@ Rules: one task at a time, in dependency order; add unit tests when behavior is 
 
 ## Phase 6 — Network scope (closed by ADR-0005)
 
-- [x] T-17 Remove the per-environment rule model and `ports ls/add/rm` from v1. Refs R-03, R-05. Depends on T-00. **Done:** Q-01 is answered by ADR-0005; U-01 and U-10 pass in `internal/environment/config_test.go` and `cmd/root_test.go`: legacy `network` JSON is preserved but inert, `ports` is an unknown command, and no network fields remain in config, `SandboxConfig`, or the provider contract.
+- [x] T-17 Remove the per-environment rule model and `ports ls/add/rm` from v1. Refs R-03, R-05. Depends on T-00. **Done:** Q-01 is answered by ADR-0005; U-01 and U-10 pass in `internal/environment/config_test.go` and `cmd/cli_test.go`: legacy `network` JSON is preserved but inert, `ports` is an unknown command, and no network fields remain in config, `SandboxConfig`, or the provider contract.
 - [x] T-18 Close outbound enforcement and MCP transport handling as out of scope for v1. Refs R-03. Depends on T-17. **Done:** ADR-0005 linked; no enforcement is claimed, no I-09 is required; Podman default networking and STDIO/HTTP/SSE MCP behavior are documented in `SDD.md` §4.5 and §4.10.
 
 ## Phase 7 — Hardening and documentation (depends on Phases 1–6)
 
-- [ ] T-19 Review all error paths for actionable diagnostics and no implicit fallbacks. Refs R-17. **Done:** failure-path checklist in `SDD.md` §4.8 satisfied.
-- [x] T-20 Run full unit suite and gated integration suite. Refs R-18. **Done:** `go test ./...`, `go vet ./...`, and `go build ./...` pass without Podman; all I-01…I-08 and I-10…I-13 pass in `go test -tags=integration ./...` with Podman.
-- [ ] T-21 Verify persistence, migration, and no-unrelated-container claims; update `SDD.md` §10 evidence. Refs R-02, R-11, R-18. **Done:** acceptance checklist items are evidenced.
-- [x] T-22 Complete `README.md` install/usage docs and cross-artifact consistency review. Refs R-05. **Done:** `README.md` links [`docs/installation.md`](../docs/installation.md) with build/install/setup/launch/test/uninstall commands matching the CLI; SDD reviewer found no stale ids or drift across `requirements.md`, `SDD.md`, and this file.
+- [ ] T-19 Review all error paths for actionable diagnostics and no implicit fallbacks. Refs R-17. **Superseded by T-30…T-38; retained for history and not an acceptance criterion.**
+- [x] T-20 Run full unit suite and gated integration suite. Refs R-18. **Done:** `go test ./...`, `go vet ./...`, and `go build ./...` pass without Podman; all I-01…I-08 and I-10…I-14 pass in `go test -tags=integration ./...` with Podman.
+- [ ] T-21 Verify persistence, migration, and no-unrelated-container claims; update `SDD.md` §10 evidence. Refs R-02, R-11, R-18. **Superseded by T-30…T-38; retained for history and not an acceptance criterion.**
+- [x] T-22 Complete `README.md` install/usage docs and cross-artifact consistency review. Refs R-05. **Done:** `README.md` links [`docs/installation.md`](docs/installation.md) with build/install/launch/test/uninstall commands matching the CLI; SDD reviewer found no stale ids or drift across `requirements.md`, `SDD.md`, and this file.
+
+## Phase 8 — Directory launcher redesign (depends on T-00; supersedes state-volume behavior)
+
+Legacy state-volume tasks T-05, T-07A, T-10A, T-12A, T-13, T-15, T-16, T-19 and T-21 are retained for history but superseded by T-30…T-38. They are not acceptance criteria for the redesigned v1.
+
+- [x] T-30 Version global config to v2 with creation defaults and a canonical-directory → environment pointer map. Refs R-06, R-14, R-22. Depends on T-00. **Done:** U-01 and U-14 pass: v1 configs migrate to v2 without losing unknown fields, defaults validate, stale/invalid pointers are reported, and nothing is written into project directories.
+- [x] T-31 Version environment config to v3 with root directory, effective `/workspace` mount, network mode, and creation metadata; remove state-volume and recreation fields. Refs R-02, R-11, R-21, R-24. Depends on T-30. **Done:** U-13 and U-16 pass: new schema validates, legacy state-volume configs are skipped with an actionable error, names allow Docker-style `_`, and metadata is mirrored in container labels.
+- [x] T-32 Implement directory canonicalization (symlink resolving) and descendant→`/workspace/<relative>` mapping. Refs R-12. Depends on T-31. **Done:** U-07, U-08 and U-15 pass without Podman: symlinks resolve, traversal/sensitive paths fail, and escaping descendants are rejected.
+- [x] T-33 Implement animal-name generation with collision checks and `--name` override. Refs R-04, R-24. Depends on T-31. **Done:** U-16 passes: generated names match `adjective_animal`, repeated generation avoids existing names, and explicit names validate.
+- [x] T-34 Implement covering-directory selection: `--env` override, exact pointer, deepest ancestor, same-scope default, ambiguity/stale errors, and pointer recording. Refs R-05, R-06, R-17. Depends on T-32, T-33. **Done:** U-02, U-03, U-13 and U-15 pass: nested trees, overrides, multiple envs per directory, stale pointers, and no implicit fallbacks are covered.
+- [x] T-35 Rework environment manager for directory creation/list/inspect/use/remove without volumes or recreation; remove provider volume operations. Refs R-02, R-03, R-07, R-11, R-24. Depends on T-31, T-34. **Done:** U-04, U-12 and U-13 pass; `env rm` removes only the owned container/config, clears all pointers to it, and host files are untouched.
+- [x] T-36 Rework CLI surface: no-arg help, path launch with creation prompts/flags, scoped `env create/ls/use`, `whoami`, `config`, and removal of obsolete commands. Refs R-04, R-05, R-17, R-22. Depends on T-35. **Done:** U-10, U-11, U-14 and U-15 pass: help/flags/prompts/removed commands are asserted, Docker preference fails explicitly, and `whoami` output includes name/scope/status.
+- [x] T-37 Move OpenCode state from `/state` to the container writable layer and keep `shell`/`exec` workdir correct for root and descendants. Refs R-09, R-21. Depends on T-35. **Done:** U-04, U-08 and I-06 pass: no `/state` paths remain, install/config/launch use container-local HOME/XDG/PATH, and workdir is never hardcoded when no mount exists.
+- [x] T-38 Update docs and gated integration suite for the directory launcher. Refs R-18, R-20, R-23. Depends on T-36, T-37. **Done:** `README.md` and `docs/installation.md` describe first launch, inheritance, `env use`, `whoami`, `config`, network modes, and container-only deletion; `go test ./...`, `go vet ./...`, `go build ./...`, and gated I-01…I-08/I-10…I-14 pass.
+
+## Phase 9 — Environment discovery and removal clarity
+
+- [x] T-39 Make per-directory environment selection discoverable and explicit. Refs R-05, R-06, R-11, R-17, R-18. Depends on T-38. **Done:** U-10 and U-17 pass: `env use NAME [CAMINHO]` changes the stored environment for that canonical directory without touching sandboxes; `env ls/list [CAMINHO]` lists covering environments and marks the one in use with a visible `current` indicator (including for `$PWD` when no path is given); `env rm/remove NAME --force` removes only the owned container and config and clears pointers; docs and specs describe these commands and aliases; `go test ./...`, `go vet ./...`, and `go build ./...` pass.
+
+## Phase 10 — Final review corrections
+
+- [x] T-40 Fix the high/medium findings from the final spec review. Refs R-05, R-06, R-07, R-08, R-12, R-17, R-18. Depends on T-39. **Done:** U-07, U-08, U-12, U-15, U-16 and U-17 pass: relative and absolute parent traversal are rejected; directory depth counts path components; attach/remove verify every label from the environment config and return a distinct ownership-mismatch error instead of treating a mismatched container as absent; `env ls/list` honors `--env`, leaves ambiguous lists unmarked with guidance, and reports stale pointers after printing candidates; ADR status, SDD, requirements, and guides are aligned; `go test ./...`, `go vet ./...`, and `go build ./...` pass with gated integration unchanged.
+
+## Phase 11 — Auth spec alignment
+
+- [x] T-41 Align auth specs with the removed `auth` command. Refs R-05, R-09, R-17, R-18. Depends on T-40. **Done:** ADR-0009 records that ADR-0003's in-sandbox principle remains but its CLI mechanism is removed; requirements, SDD, task history, ADR index, and guides no longer describe `opodmancode auth` as available; login is through OpenCode via `shell`/`exec`; U-10 asserts the command is absent and I-06 covers in-sandbox persistence; `go test ./...`, `go vet ./...`, and `go build ./...` pass.
 
 ## Definition of done for the project
 
-All tasks `[x]`, all U/I checks passing, all questions Q-01…Q-05 resolved by ADRs, and no drift between requirements, design, tasks, and code.
+All active (non-superseded) tasks `[x]`, all U/I checks passing, all questions Q-01…Q-07 resolved by ADRs, superseded state-volume behavior absent from code/docs, and no drift between requirements, design, tasks, and code.
