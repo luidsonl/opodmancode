@@ -75,7 +75,7 @@ Legacy state-volume tasks T-05, T-07A, T-10A, T-12A, T-13, T-15, T-16, T-19 and 
 
 ## Phase 9 — Environment discovery and removal clarity
 
-- [x] T-39 Make per-directory environment selection discoverable and explicit. Refs R-05, R-06, R-11, R-17, R-18. Depends on T-38. **Done:** U-10 and U-17 pass: `env use NAME [CAMINHO]` changes the stored environment for that canonical directory without touching sandboxes; `env ls/list [CAMINHO]` lists covering environments and marks the one in use with a visible `current` indicator (including for `$PWD` when no path is given); `env rm/remove NAME --force` removes only the owned container and config and clears pointers; docs and specs describe these commands and aliases; `go test ./...`, `go vet ./...`, and `go build ./...` pass.
+- [x] T-39 Make per-directory environment selection discoverable and explicit. Refs R-05, R-06, R-11, R-17, R-18. Depends on T-38. **Done:** U-10 and U-17 pass: `env use NAME [PATH]` changes the stored environment for that canonical directory without touching sandboxes; `env ls/list [PATH]` lists covering environments and marks the one in use with a visible `current` indicator (including for `$PWD` when no path is given); `env rm/remove NAME --force` removes only the owned container and config and clears pointers; docs and specs describe these commands and aliases; `go test ./...`, `go vet ./...`, and `go build ./...` pass.
 
 ## Phase 10 — Final review corrections
 

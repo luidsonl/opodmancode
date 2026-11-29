@@ -20,7 +20,7 @@ func addEnvCommands(root *cobra.Command, factories envFactories) {
 
 	var createOptions creationOptions
 	createCmd := &cobra.Command{
-		Use:   "create [CAMINHO]",
+		Use:   "create [PATH]",
 		Short: "Create an environment for a directory and its persistent sandbox",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -54,7 +54,7 @@ func addEnvCommands(root *cobra.Command, factories envFactories) {
 	envCmd.AddCommand(createCmd)
 
 	envCmd.AddCommand(&cobra.Command{
-		Use:     "ls [CAMINHO]",
+		Use:     "ls [PATH]",
 		Aliases: []string{"list"},
 		Short:   "List all environments or those covering a directory",
 		Args:    cobra.MaximumNArgs(1),
@@ -144,7 +144,7 @@ func addEnvCommands(root *cobra.Command, factories envFactories) {
 	})
 
 	envCmd.AddCommand(&cobra.Command{
-		Use:   "use NAME [CAMINHO]",
+		Use:   "use NAME [PATH]",
 		Short: "Set the environment used by a directory without touching sandboxes",
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {

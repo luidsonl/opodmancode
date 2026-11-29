@@ -73,7 +73,7 @@ opodmancode env use brave_panda "$HOME/projects/myapp"
 # directory /home/.../myapp now uses brave_panda
 ```
 
-`env ls CAMINHO` (alias: `env list CAMINHO`) lists every environment that covers that directory, including environments mounted at a parent directory. The environment currently used for that directory is marked `current` in the `IN USE` column:
+`env ls PATH` (alias: `env list PATH`) lists every environment that covers that directory, including environments mounted at a parent directory. The environment currently used for that directory is marked `current` in the `IN USE` column:
 
 ```sh
 opodmancode env ls "$HOME/projects/myapp"
@@ -82,7 +82,7 @@ opodmancode env ls "$HOME/projects/myapp"
 # brave_panda    /home/.../myapp     /workspace  ...  current
 ```
 
-Without a path, `env ls`/`env list` lists all environments and marks the one used by `$PWD`. Use `whoami [CAMINHO]` for the full selection report (name, id, root directory, mapped workdir, selection source, and sandbox status). `--env NAME` overrides the choice for one command only, including `env ls`, and never changes the stored default. When several environments cover a directory and no default is stored, no row is marked `current`; run `env use NAME CAMINHO` to choose one.
+Without a path, `env ls`/`env list` lists all environments and marks the one used by `$PWD`. Use `whoami [PATH]` for the full selection report (name, id, root directory, mapped workdir, selection source, and sandbox status). `--env NAME` overrides the choice for one command only, including `env ls`, and never changes the stored default. When several environments cover a directory and no default is stored, no row is marked `current`; run `env use NAME PATH` to choose one.
 
 Removal is explicit and container-only:
 
@@ -97,20 +97,20 @@ opodmancode env rm brave_panda --force
 
 ```sh
 opodmancode                                  # help
-opodmancode CAMINHO | .                      # launch or reuse the directory environment
-opodmancode --env NAME CAMINHO               # use NAME for this command only
+opodmancode PATH | .                      # launch or reuse the directory environment
+opodmancode --env NAME PATH               # use NAME for this command only
 
-opodmancode env create CAMINHO [--name NAME] [--agent opencode] \
+opodmancode env create PATH [--name NAME] [--agent opencode] \
   [--image debian:12-slim|alpine:3.20] [--network default|host]
-opodmancode env ls [CAMINHO]                 # all envs, or envs covering CAMINHO; marks "current"
-opodmancode env list [CAMINHO]               # alias of env ls
-opodmancode env use NAME [CAMINHO]           # change the environment used for a directory
+opodmancode env ls [PATH]                 # all envs, or envs covering PATH; marks "current"
+opodmancode env list [PATH]               # alias of env ls
+opodmancode env use NAME [PATH]           # change the environment used for a directory
 opodmancode env inspect NAME
 opodmancode env start NAME | stop NAME | restart NAME
 opodmancode env rm NAME --force              # remove the owned container + config
 opodmancode env remove NAME --force          # alias of env rm
 
-opodmancode whoami [CAMINHO]                 # name, id, root, workdir, selection source, status
+opodmancode whoami [PATH]                 # name, id, root, workdir, selection source, status
 opodmancode shell [NAME]
 opodmancode exec [NAME] -- COMMAND [ARGS...]
 

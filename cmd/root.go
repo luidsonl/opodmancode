@@ -24,7 +24,7 @@ func buildRootCmd(version string, factories envFactories) *cobra.Command {
 
 func newRootCmd(version string, factories envFactories) *cobra.Command {
 	root := &cobra.Command{
-		Use:           "opodmancode [CAMINHO]",
+		Use:           "opodmancode [PATH]",
 		Short:         "Open an AI coding agent in a persistent environment for a directory",
 		SilenceUsage:  true,
 		SilenceErrors: true,

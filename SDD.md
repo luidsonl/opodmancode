@@ -33,7 +33,7 @@
 
 ### 1.1 Product purpose
 
-Opodman Code is a CLI that opens an AI coding agent inside a persistent, isolated container for a chosen host directory. It behaves like a thin launcher: `opodmancode CAMINHO` opens the agent for that directory; if the directory has no environment yet, the CLI creates one.
+Opodman Code is a CLI that opens an AI coding agent inside a persistent, isolated container for a chosen host directory. It behaves like a thin launcher: `opodmancode PATH` opens the agent for that directory; if the directory has no environment yet, the CLI creates one.
 
 ### 1.2 Scope
 
@@ -332,24 +332,24 @@ Governs: Interface viewpoint. Addresses: DC-01, DC-03, DC-09.
 
 ```bash
 opodmancode                                  # help
-opodmancode CAMINHO | .                      # open last-used/covering env or create then launch
-opodmancode --env NAME CAMINHO               # one-command override
-opodmancode CAMINHO [--name NAME] [--agent opencode] \
+opodmancode PATH | .                      # open last-used/covering env or create then launch
+opodmancode --env NAME PATH               # one-command override
+opodmancode PATH [--name NAME] [--agent opencode] \
   [--image debian:12-slim|alpine:3.20] [--network default|host] \
   [--provider podman|docker]                 # flags skip creation prompts
 
-opodmancode env create [CAMINHO] [--name NAME] [--agent opencode] \
+opodmancode env create [PATH] [--name NAME] [--agent opencode] \
   [--image debian:12-slim|alpine:3.20] [--network default|host] \
   [--provider podman|docker]
-opodmancode env ls [CAMINHO]                 # all envs, or envs covering CAMINHO; "current" marks the selection
-opodmancode env list [CAMINHO]               # alias of env ls
-opodmancode env use NAME [CAMINHO]           # change the environment used for CAMINHO
+opodmancode env ls [PATH]                 # all envs, or envs covering PATH; "current" marks the selection
+opodmancode env list [PATH]               # alias of env ls
+opodmancode env use NAME [PATH]           # change the environment used for PATH
 opodmancode env inspect NAME
 opodmancode env start NAME | stop NAME | restart NAME
 opodmancode env rm NAME --force              # remove only the owned container + config
 opodmancode env remove NAME --force          # alias of env rm
 
-opodmancode whoami [CAMINHO]                 # current env, name, scope, status
+opodmancode whoami [PATH]                 # current env, name, scope, status
 opodmancode shell [NAME]
 opodmancode exec [NAME] -- COMMAND [ARGS...]
 
@@ -369,13 +369,13 @@ Governs: Interaction viewpoint. Addresses: DC-05.
 
 | Scenario | Trigger | Failure path |
 | --- | --- | --- |
-| Launch agent | `opodmancode CAMINHO` | Invalid/sensitive path → clear error; no fallback; no host files changed. |
+| Launch agent | `opodmancode PATH` | Invalid/sensitive path → clear error; no fallback; no host files changed. |
 | Reuse parent env | no env at target, but one covers an ancestor | Deepest covering directory wins; target maps to `/workspace/<relative>`; selection is recorded for the target directory. Multiple envs at that scope with no default → list candidates and ask for `env use`. |
 | First use of directory | no covering env | With TTY, prompt agent/image/network; create container; open agent. Without TTY, use defaults. Generated name is adjective + animal unless `--name` is supplied. |
 | Open shell / exec | `shell`, `exec` | Missing/stopped container → clear error or start; workdir is `/workspace` or the mapped descendant; it always exists because the directory is mounted at creation. |
-| Select environment | `env use NAME [CAMINHO]` | Missing env or env that does not cover CAMINHO → clear error; on success print the new selection; no sandbox state change. |
-| List environments | `env ls/list [CAMINHO]` | With a path, show only covering envs; without one, show all envs; `--env` marks that override as `current`. Ambiguous lists have no `current` row and print guidance; a stale pointer is shown after the candidate list and returned as an error. |
-| Report current env | `whoami [CAMINHO]` | No covering env → clear error; otherwise print name, id, scope, mapped workdir, selection source, and status. |
+| Select environment | `env use NAME [PATH]` | Missing env or env that does not cover PATH → clear error; on success print the new selection; no sandbox state change. |
+| List environments | `env ls/list [PATH]` | With a path, show only covering envs; without one, show all envs; `--env` marks that override as `current`. Ambiguous lists have no `current` row and print guidance; a stale pointer is shown after the candidate list and returned as an error. |
+| Report current env | `whoami [PATH]` | No covering env → clear error; otherwise print name, id, scope, mapped workdir, selection source, and status. |
 | Remove environment | `env rm/remove NAME --force` | Without `--force` → explain destruction; with it remove only the owned container and config; clear every global pointer that referenced NAME. |
 | Store provider preference | `config provider docker` | Preference saved; use fails explicitly as unsupported until adapter exists; no fallback to Podman. |
 
@@ -391,7 +391,7 @@ sequenceDiagram
   participant AG as CMP-07 Agent
   participant SP as CMP-08 Sandbox
   participant P as IF-05 Podman CLI
-  U->>C: opodmancode CAMINHO [flags]
+  U->>C: opodmancode PATH [flags]
   C->>A: resolve canonical directory and --env override
   A->>G: load defaults and directory→environment pointer
   alt no environment for directory
@@ -423,7 +423,7 @@ Governs: State dynamics viewpoint. Addresses: DC-05.
 | Running → Stopped | `env stop` | Stop container; writable layer preserved. |
 | Any → Absent | `env rm NAME --force` | Remove only owned container and env config; clear pointer if needed. |
 
-Directory selection is a separate state machine per canonical path: `None → Inherited` picks the deepest covering environment; `None → Selected` requires creating or explicitly choosing an environment; `Inherited → Selected` via `env use NAME [CAMINHO]` or a successful launch updates only config; removing the selected env clears every pointer that referenced it. `--env` overrides selection for one command and never mutates the stored pointer. Legacy state-volume environments are ignored and never auto-selected.
+Directory selection is a separate state machine per canonical path: `None → Inherited` picks the deepest covering environment; `None → Selected` requires creating or explicitly choosing an environment; `Inherited → Selected` via `env use NAME [PATH]` or a successful launch updates only config; removing the selected env clears every pointer that referenced it. `--env` overrides selection for one command and never mutates the stored pointer. Legacy state-volume environments are ignored and never auto-selected.
 
 Persistence: installed agent files, authentication state, caches, and user tools survive stop/start in the container writable layer. There is no recreation path and no claim that data survives container removal.
 
@@ -571,9 +571,9 @@ Podman integration tests — separate and gated:
 
 ### 10.2 Acceptance checklist for v1
 
-- [x] `opodmancode` prints help; `opodmancode CAMINHO` opens the agent, creating an environment on first use. (U-10, U-13, I-01)
+- [x] `opodmancode` prints help; `opodmancode PATH` opens the agent, creating an environment on first use. (U-10, U-13, I-01)
 - [x] Directory-scoped environments with covering-directory selection, last-used per-directory defaults, `--env` override, `whoami`, animal names, and a visible `current` indicator in `env ls/list`. (U-02, U-03, U-13, U-15, U-16, U-17, I-13)
-- [x] `env use NAME [CAMINHO]` changes the directory selection and `env rm/remove NAME --force` removes only the owned container/config and clears pointers. (U-10, U-17, I-14)
+- [x] `env use NAME [PATH]` changes the directory selection and `env rm/remove NAME --force` removes only the owned container/config and clears pointers. (U-10, U-17, I-14)
 - [x] One reused managed container per environment; shell and exec work in `/workspace`. (I-03, I-04, I-05, I-11)
 - [x] OpenCode installed/configured inside the sandbox and preserved across stop/start. (I-06, I-10)
 - [x] No state volume; container-local data is discarded only by `env rm`. (U-13, I-12, I-14)

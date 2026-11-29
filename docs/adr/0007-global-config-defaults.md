@@ -22,7 +22,7 @@ v1 still has no Docker adapter. `AGENTS.md` and ADR-0001/ADR-0003 constrain v1 t
 - `config` displays the effective global defaults and provider preference.
 - `config provider podman|docker`, `config agent`, and `config image` update global defaults only. No environment stores a separate provider preference merely because it was created under a different global setting.
 - The Podman default remains `podman`. Docker may be stored but is not available in v1: environment creation and launches fail with a clear “adapter not available” error until a Docker adapter, spec change, and verification exist.
-- `env create` and first-use `opodmancode CAMINHO` use these defaults as prompt values. Flags (`--agent`, `--image`, `--network`, `--provider`) and `--name` override or skip prompts. With no TTY, defaults are used without prompting.
+- `env create` and first-use `opodmancode PATH` use these defaults as prompt values. Flags (`--agent`, `--image`, `--network`, `--provider`) and `--name` override or skip prompts. With no TTY, defaults are used without prompting.
 - Supported images remain `debian:12-slim` and `alpine:3.20` (ADR-0002). The supported agent remains OpenCode (ADR-0003).
 - Network mode is chosen at environment creation: Podman default networking or optional `--network host`. It is immutable for that environment; no `ports` rules or enforcement are introduced (ADR-0005).
 

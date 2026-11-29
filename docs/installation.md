@@ -93,8 +93,8 @@ The descendant launch reuses the parent environment, opens at `/workspace/servic
 
 Selection precedence:
 
-1. `--env NAME CAMINHO` for this command only (never writes a stored default).
-2. The default stored for the exact canonical directory by `env use NAME CAMINHO`.
+1. `--env NAME PATH` for this command only (never writes a stored default).
+2. The default stored for the exact canonical directory by `env use NAME PATH`.
 3. The environment from the deepest covering directory. If several environments cover that scope, the stored default for the root wins; otherwise the command lists candidates and asks you to run `env use`.
 4. If no environment covers the directory, first launch creates one.
 
@@ -193,10 +193,10 @@ A quick manual smoke test is the sequence in section 3, followed by `whoami`, `s
 
 - **`runtime check` fails** — install/start Podman and rerun `podman info`.
 - **`unsupported base image`** — pull one of `debian:12-slim` or `alpine:3.20`.
-- **`no environment covers directory`** — run `opodmancode CAMINHO` to create one, or `env use NAME CAMINHO` to select an existing environment that covers it.
-- **`multiple environments cover ...; run env use`** — run `env ls CAMINHO` to see the candidates; no row is marked `current` because no default was stored. Then run the printed `env use NAME CAMINHO` command.
-- **`which environment is in use here?`** — run `opodmancode whoami CAMINHO` for the full report or `env ls CAMINHO` for the candidate list with the `current` indicator. `opodmancode --env NAME env ls CAMINHO` marks NAME for that command only.
-- **`stale directory environment pointer`** — the stored default was removed or no longer covers the directory; `env ls CAMINHO` prints the candidates and then returns the error. Pick one with `env use NAME CAMINHO`.
+- **`no environment covers directory`** — run `opodmancode PATH` to create one, or `env use NAME PATH` to select an existing environment that covers it.
+- **`multiple environments cover ...; run env use`** — run `env ls PATH` to see the candidates; no row is marked `current` because no default was stored. Then run the printed `env use NAME PATH` command.
+- **`which environment is in use here?`** — run `opodmancode whoami PATH` for the full report or `env ls PATH` for the candidate list with the `current` indicator. `opodmancode --env NAME env ls PATH` marks NAME for that command only.
+- **`stale directory environment pointer`** — the stored default was removed or no longer covers the directory; `env ls PATH` prints the candidates and then returns the error. Pick one with `env use NAME PATH`.
 - **`managed sandbox ownership mismatch`** — a labelled container belongs to a different environment. Opodman Code will not start, stop, or remove it; inspect the environment config and container labels before changing anything.
 - **`remove an environment`** — run `env rm NAME --force` (or `env remove NAME --force`); without `--force` the command explains that container-local state will be discarded.
 - **`provider docker is configured but no Docker adapter exists`** — run `opodmancode config provider podman` and create a new environment.

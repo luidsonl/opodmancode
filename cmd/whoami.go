@@ -11,7 +11,7 @@ import (
 
 func addWhoamiCommand(root *cobra.Command, factories envFactories) {
 	root.AddCommand(&cobra.Command{
-		Use:   "whoami [CAMINHO]",
+		Use:   "whoami [PATH]",
 		Short: "Show the environment selected for a directory",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

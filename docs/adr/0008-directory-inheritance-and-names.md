@@ -20,14 +20,14 @@ The user also wants a `whoami` command that reports the current environment, and
 ## Decision
 
 - An environment with canonical directory `root` **covers** a target directory when `target == root` or `target` is under `root`.
-- `opodmancode CAMINHO` selects from covering environments:
+- `opodmancode PATH` selects from covering environments:
   1. `--env NAME` wins for one command and never changes stored state.
   2. A stored default for the exact target directory wins if it exists and still covers the target. A stale pointer is an error, not a silent fallback.
-  3. Otherwise the environment from the deepest covering directory wins. If several environments cover from that same directory, the default stored for that directory wins; with no default, the command reports the candidates and asks for `env use NAME CAMINHO`.
+  3. Otherwise the environment from the deepest covering directory wins. If several environments cover from that same directory, the default stored for that directory wins; with no default, the command reports the candidates and asks for `env use NAME PATH`.
   4. With no covering environment, the CLI creates one for the target directory.
 - On a successful launch or explicit `env use`, the selected name is stored as the default for the canonical target directory. This makes `.` reopen the same environment next time and makes `whoami` report it. Inheritance from a parent directory is recorded for the child directory too, so the next launch does not need to repeat discovery.
 - The launch working directory is the target path relative to the environment root: `root` → `/workspace`, `root/child` → `/workspace/child`. Paths that escape the root are rejected.
-- `env ls CAMINHO` lists every covering environment, including ones mounted at parent directories. `whoami [CAMINHO]` reports the selected environment, name, root, working directory, selection source, and sandbox status.
+- `env ls PATH` lists every covering environment, including ones mounted at parent directories. `whoami [PATH]` reports the selected environment, name, root, working directory, selection source, and sandbox status.
 - Generated names use an adjective + animal pair (`curious_otter`, `brave_panda`) from a fixed word list, using crypto-random selection and collision checks. `--name` overrides generation. Names are limited to lowercase letters, digits, `_` and `-` so they are safe as config filenames and container-name suffixes.
 - The per-directory pointer remains only in the global config under `~/.config/opodmancode/config.json`; nothing is written into the project directory.
 - The **environment config** is the canonical record: it stores `name`, `id`, canonical `directory`, the effective `mount` (host → `/workspace`), and creation metadata (`agent`, `provider`, `image`, `network`). The managed container mirrors those values as labels (`environment-name`, `environment-id`, `directory`, `workspace`, `mounts`, `agent`, `provider`, `image`, `network`, `version`) for inspection and ownership checks. Dynamic descendant pointers stay in global config because labels are immutable after creation.
@@ -35,7 +35,7 @@ The user also wants a `whoami` command that reports the current environment, and
 ## Consequences
 
 - Parent environments are reused instead of duplicated, while exact-directory environments still take precedence because they are deeper.
-- Ambiguity is explicit: the user runs `env use NAME CAMINHO` to choose. No hidden “newest” heuristic.
+- Ambiguity is explicit: the user runs `env use NAME PATH` to choose. No hidden “newest” heuristic.
 - `whoami` and `env ls` need to understand coverage and workdir mapping, not just exact directory equality.
 - Removing an environment clears every global pointer that referenced it, including inherited child-directory defaults.
 - Animal names are friendlier but not semantic; `--name` remains available for scripted/meaningful names.

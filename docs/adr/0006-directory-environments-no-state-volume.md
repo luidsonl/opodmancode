@@ -10,7 +10,7 @@
 
 ADR-0004 made every environment own a labelled Podman named volume at `/state` and supported consent-gated recreation when mounts or images changed. In practice this made the first launch awkward: a user had to create an environment, authorize a directory, recreate the container, and only then launch the agent. It also left `shell`/`exec` broken for environments without a mount because `/workspace` did not exist.
 
-The desired product behavior is closer to `opencode`: `opodmancode CAMINHO` should open the agent for that directory, creating the environment on first use. The project directory is the volume the user cares about; multiple environments may be associated with the same directory, and the last-used one should be reopened automatically. The application must never write to or delete files in that host directory.
+The desired product behavior is closer to `opencode`: `opodmancode PATH` should open the agent for that directory, creating the environment on first use. The project directory is the volume the user cares about; multiple environments may be associated with the same directory, and the last-used one should be reopened automatically. The application must never write to or delete files in that host directory.
 
 ## Options considered
 
@@ -21,7 +21,7 @@ The desired product behavior is closer to `opencode`: `opodmancode CAMINHO` shou
 ## Decision
 
 - A canonical host directory identifies a **volume scope**, not a single environment. Several environments may share it.
-- `opodmancode CAMINHO` reopens the last-used environment for that directory. With no environment yet, it prompts for creation choices when a TTY is present and creates one.
+- `opodmancode PATH` reopens the last-used environment for that directory. With no environment yet, it prompts for creation choices when a TTY is present and creates one.
 - Each environment owns one labelled, persistent Podman container with its canonical directory bind-mounted at `/workspace`. There is no Podman named state volume, no `/state`, no `state_volume` config field, no `volumes` command, and no `env recreate` in v1.
 - Agent binaries, configuration, authentication state, caches, and user-installed tools live in the container writable layer. Stop/start preserves them; removing the container discards them. This is explicit and documented.
 - `env rm` removes only the owned container and its environment config. It never modifies or deletes the host project directory or any other host file.
@@ -32,7 +32,7 @@ The desired product behavior is closer to `opencode`: `opodmancode CAMINHO` shou
 ## Consequences
 
 - First launch is simple: one command can create, configure, and open an environment.
-- Multiple environments can coexist for one project directory; `env ls CAMINHO` shows them and `env use NAME [CAMINHO]` changes the last-used pointer without touching sandbox state.
+- Multiple environments can coexist for one project directory; `env ls PATH` shows them and `env use NAME [PATH]` changes the last-used pointer without touching sandbox state.
 - Users lose installed tools if they remove a container. The docs must state this; no migration or preservation claim is made.
 - Container settings are fixed at creation. Host-service access uses Podman networking (for example `host.containers.internal`) and is documented, not enforced.
 - Unit and integration tests replace state-volume/recreation checks with directory-scope, container-only deletion, multiple-environment, and mount-availability checks.

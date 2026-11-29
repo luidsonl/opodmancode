@@ -9,7 +9,7 @@ Requirements use EARS form: `WHEN <event/condition> THE SYSTEM SHALL <behavior>`
 
 ## Scope
 
-A Go CLI that opens AI coding agents in persistent, isolated development environments. v1 supports OpenCode as the agent and Podman as the sandbox provider. A canonical host directory is a **volume scope**: it may have several environments, each with its own persistent container. `opodmancode CAMINHO` reopens the last-used environment for that directory or creates one on first use.
+A Go CLI that opens AI coding agents in persistent, isolated development environments. v1 supports OpenCode as the agent and Podman as the sandbox provider. A canonical host directory is a **volume scope**: it may have several environments, each with its own persistent container. `opodmancode PATH` reopens the last-used environment for that directory or creates one on first use.
 
 **Out of scope:** Docker as an executable provider; other agents/providers; disposable containers; host credential sharing; state volumes and container recreation; network policy, `ports`, or outbound enforcement; writing to or deleting files in the host project directory.
 
@@ -54,13 +54,13 @@ Verified by U-10, U-13, U-14, U-16; storage decision is recorded in ADR-0006, AD
 ### R-05 — CLI surface
 
 - WHEN a user invokes `opodmancode` without arguments, THE SYSTEM SHALL print help.
-- WHEN a user invokes `opodmancode CAMINHO` or `opodmancode .`, THE SYSTEM SHALL launch the agent in that directory.
+- WHEN a user invokes `opodmancode PATH` or `opodmancode .`, THE SYSTEM SHALL launch the agent in that directory.
 - WHEN a user invokes a documented command, THE SYSTEM SHALL accept it in interactive and non-interactive forms.
 - WHEN `--env` is supplied, THE SYSTEM SHALL use that environment for the command only.
-- WHEN `env use NAME [CAMINHO]` is invoked, THE SYSTEM SHALL change the environment used for that canonical directory and report the new selection.
-- WHEN `env ls [CAMINHO]` or its alias `env list [CAMINHO]` is invoked, THE SYSTEM SHALL list the environments covering that directory (or all environments when no path is given) and mark the one in use with a visible `current` indicator.
+- WHEN `env use NAME [PATH]` is invoked, THE SYSTEM SHALL change the environment used for that canonical directory and report the new selection.
+- WHEN `env ls [PATH]` or its alias `env list [PATH]` is invoked, THE SYSTEM SHALL list the environments covering that directory (or all environments when no path is given) and mark the one in use with a visible `current` indicator.
 - WHEN `--env` is supplied to `env ls/list`, THE SYSTEM SHALL mark that override as `current` for the command only.
-- WHEN `whoami [CAMINHO]` is invoked, THE SYSTEM SHALL report the selected environment, its name, root directory, mapped workdir, selection source, and sandbox status.
+- WHEN `whoami [PATH]` is invoked, THE SYSTEM SHALL report the selected environment, its name, root directory, mapped workdir, selection source, and sandbox status.
 - THE SYSTEM SHALL expose `env rm NAME --force` and its alias `env remove NAME --force` for explicit environment removal.
 - THE SYSTEM SHALL NOT register `init`, `setup`, `auth`, `completion`, `volumes`, `env recreate`, `env current`, or `ports`.
 
@@ -70,9 +70,9 @@ Verified by U-10, U-15, U-17; `ports` remains absent under ADR-0005.
 
 - WHEN a directory has environments, THE SYSTEM SHALL reopen the last-used one for that directory unless an override is supplied.
 - WHEN no environment is rooted at a directory but one covers an ancestor, THE SYSTEM SHALL select the environment from the deepest covering directory and map the target into `/workspace`.
-- WHEN several environments cover the deepest scope and no default is stored, THE SYSTEM SHALL list the candidates, leave no `current` row, and require `env use NAME [CAMINHO]` instead of guessing.
-- WHEN `env use NAME [CAMINHO]` is invoked, THE SYSTEM SHALL persist that choice as the last-used environment for the canonical directory, provided NAME covers it.
-- WHEN `env use NAME [CAMINHO]` is invoked, THE SYSTEM SHALL NOT create, start, stop, or restart any sandbox.
+- WHEN several environments cover the deepest scope and no default is stored, THE SYSTEM SHALL list the candidates, leave no `current` row, and require `env use NAME [PATH]` instead of guessing.
+- WHEN `env use NAME [PATH]` is invoked, THE SYSTEM SHALL persist that choice as the last-used environment for the canonical directory, provided NAME covers it.
+- WHEN `env use NAME [PATH]` is invoked, THE SYSTEM SHALL NOT create, start, stop, or restart any sandbox.
 - WHEN a launch selects an environment, THE SYSTEM SHALL record that choice as the last-used environment for the canonical target directory.
 - WHEN `--env` overrides selection, THE SYSTEM SHALL NOT mutate the stored last-used pointer.
 - WHEN a stored pointer is stale, THE SYSTEM SHALL report an actionable error and SHALL NOT silently select another environment; `env ls/list` SHALL still print the available candidates before returning that error.
