@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 
 	"opodmancode/internal/agent"
 	"opodmancode/internal/app"
 	"opodmancode/internal/image"
 	"opodmancode/internal/registry"
 	"opodmancode/internal/sandbox"
+	"opodmancode/internal/volumes"
 )
 
 // View combines stored environment settings with observed sandbox state.
@@ -92,6 +94,71 @@ func (m *Manager) ensureStateVolume(ctx context.Context, provider sandbox.Sandbo
 // Get loads one environment config.
 func (m *Manager) Get(name string) (*Config, error) {
 	return m.Store.Load(name)
+}
+
+// Volumes returns the host directories authorized for an environment.
+func (m *Manager) Volumes(name string) ([]sandbox.Mount, error) {
+	cfg, err := m.Store.Load(name)
+	if err != nil {
+		return nil, err
+	}
+	return append([]sandbox.Mount(nil), cfg.Mounts...), nil
+}
+
+// AddVolume canonicalizes a host directory, validates it against the
+// environment's existing mounts, and saves the authorization.
+func (m *Manager) AddVolume(name, hostPath, mode string) (sandbox.Mount, error) {
+	cfg, err := m.Store.Load(name)
+	if err != nil {
+		return sandbox.Mount{}, err
+	}
+	mount, err := volumes.Authorize(cfg.Mounts, hostPath, mode)
+	if err != nil {
+		return sandbox.Mount{}, err
+	}
+	cfg.Mounts = append(append([]sandbox.Mount(nil), cfg.Mounts...), mount)
+	if err := cfg.Validate(); err != nil {
+		return sandbox.Mount{}, err
+	}
+	if err := m.Store.Save(cfg); err != nil {
+		return sandbox.Mount{}, err
+	}
+	return mount, nil
+}
+
+// RemoveVolume revokes one previously authorized host directory.
+func (m *Manager) RemoveVolume(name, hostPath string) error {
+	cfg, err := m.Store.Load(name)
+	if err != nil {
+		return err
+	}
+	host, err := volumes.Canonicalize(hostPath)
+	if err != nil {
+		return err
+	}
+	remaining := make([]sandbox.Mount, 0, len(cfg.Mounts))
+	found := false
+	for _, mount := range cfg.Mounts {
+		if filepath.Clean(mount.Host) == host {
+			found = true
+			continue
+		}
+		remaining = append(remaining, mount)
+	}
+	if !found {
+		return fmt.Errorf("%w: %s", volumes.ErrUnauthorized, host)
+	}
+	cfg.Mounts = remaining
+	return m.Store.Save(cfg)
+}
+
+// ResolveMount returns the mount that authorizes hostPath, or ErrUnauthorized.
+func (m *Manager) ResolveMount(name, hostPath string) (sandbox.Mount, error) {
+	cfg, err := m.Store.Load(name)
+	if err != nil {
+		return sandbox.Mount{}, err
+	}
+	return volumes.Resolve(cfg.Mounts, hostPath)
 }
 
 // List returns environments with best-effort sandbox status.

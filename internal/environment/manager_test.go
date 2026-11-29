@@ -13,6 +13,7 @@ import (
 	"opodmancode/internal/image"
 	"opodmancode/internal/registry"
 	"opodmancode/internal/sandbox"
+	"opodmancode/internal/volumes"
 )
 
 type fakeSandbox struct {
@@ -196,6 +197,52 @@ func testManagerWithAgent(t *testing.T) (*Manager, *fakeProvider, *fakeAgent) {
 		Agents:    agents,
 		Providers: providers,
 	}, provider, agentInstance
+}
+
+func TestVolumeAuthorizationIsPerEnvironment(t *testing.T) {
+	manager, _ := testManager(t)
+	if _, err := manager.Create(context.Background(), "first", "opencode", "podman", image.Debian); err != nil {
+		t.Fatalf("create first: %v", err)
+	}
+	if _, err := manager.Create(context.Background(), "second", "opencode", "podman", image.Debian); err != nil {
+		t.Fatalf("create second: %v", err)
+	}
+	project := filepath.Join(t.TempDir(), "project")
+	if err := os.Mkdir(project, 0o755); err != nil {
+		t.Fatalf("mkdir project: %v", err)
+	}
+
+	mount, err := manager.AddVolume("first", project, "rw")
+	if err != nil {
+		t.Fatalf("add volume: %v", err)
+	}
+	if mount.Target != "/workspace/project" || mount.Mode != "rw" {
+		t.Fatalf("mount = %+v", mount)
+	}
+	stored, err := manager.Volumes("first")
+	if err != nil || len(stored) != 1 || stored[0].Host != project {
+		t.Fatalf("stored mounts = %v, %v", stored, err)
+	}
+	other, err := manager.Volumes("second")
+	if err != nil || len(other) != 0 {
+		t.Fatalf("other environment mounts = %v, %v", other, err)
+	}
+
+	resolved, err := manager.ResolveMount("first", project)
+	if err != nil || resolved.Host != project {
+		t.Fatalf("resolve = %+v, %v", resolved, err)
+	}
+	if _, err := manager.ResolveMount("second", project); !errors.Is(err, volumes.ErrUnauthorized) {
+		t.Fatalf("cross-environment resolve error = %v, want ErrUnauthorized", err)
+	}
+
+	if err := manager.RemoveVolume("first", project); err != nil {
+		t.Fatalf("remove volume: %v", err)
+	}
+	stored, err = manager.Volumes("first")
+	if err != nil || len(stored) != 0 {
+		t.Fatalf("mounts after revoke = %v, %v", stored, err)
+	}
 }
 
 func TestCreatePersistsConfigAndCreatesLabelledSandbox(t *testing.T) {

@@ -16,6 +16,7 @@ import (
 	"opodmancode/internal/config"
 	"opodmancode/internal/image"
 	"opodmancode/internal/sandbox"
+	"opodmancode/internal/volumes"
 )
 
 // Version is the environment config schema version written by v1. Version 1
@@ -187,16 +188,8 @@ func (c Config) Validate() error {
 		}
 		seenPackages[pkg] = true
 	}
-	for _, mount := range c.Mounts {
-		if mount.Host == "" || !filepath.IsAbs(mount.Host) {
-			return fmt.Errorf("mount host must be an absolute path: %q", mount.Host)
-		}
-		if mount.Target == "" || !strings.HasPrefix(mount.Target, "/") {
-			return fmt.Errorf("mount target must be an absolute path: %q", mount.Target)
-		}
-		if mount.Mode != MountModeReadWrite && mount.Mode != MountModeReadOnly {
-			return fmt.Errorf("unsupported mount mode %q", mount.Mode)
-		}
+	if err := volumes.ValidateStored(c.Mounts); err != nil {
+		return err
 	}
 	switch c.Network.Policy {
 	case NetworkRestricted, NetworkOpen:
