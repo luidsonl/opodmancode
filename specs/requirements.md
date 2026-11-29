@@ -61,7 +61,7 @@ Verified by U-10, U-13, U-14, U-16; storage decision is recorded in ADR-0006, AD
 - WHEN `env ls [PATH]` or its alias `env list [PATH]` is invoked, THE SYSTEM SHALL list the environments covering that directory (or all environments when no path is given) and mark the one in use with a visible `current` indicator.
 - WHEN `--env` is supplied to `env ls/list`, THE SYSTEM SHALL mark that override as `current` for the command only.
 - WHEN `whoami [PATH]` is invoked, THE SYSTEM SHALL report the selected environment, its name, root directory, mapped workdir, selection source, and sandbox status.
-- THE SYSTEM SHALL expose `env rm NAME --force` and its alias `env remove NAME --force` for explicit environment removal.
+- THE SYSTEM SHALL expose `env rm NAME` and its alias `env remove NAME` for explicit environment removal, asking the user to type `yes`; `--force` SHALL skip that prompt for non-interactive use.
 - THE SYSTEM SHALL NOT register `init`, `setup`, `auth`, `completion`, `volumes`, `env recreate`, `env current`, or `ports`.
 
 Verified by U-10, U-15, U-17; `ports` remains absent under ADR-0005.
@@ -118,7 +118,8 @@ Verified by I-01, I-02, I-03, I-12.
 
 ### R-11 — Container-only removal and legacy isolation
 
-- WHEN `env rm NAME --force` or `env remove NAME --force` is invoked, THE SYSTEM SHALL remove only the environment's owned container and config and SHALL clear every stored pointer to NAME.
+- WHEN `env rm NAME` or `env remove NAME` is confirmed by typing `yes`, or invoked with `--force`, THE SYSTEM SHALL remove only the environment's owned container and config and SHALL clear every stored pointer to NAME.
+- WHEN removal is declined or the confirmation cannot be read, THE SYSTEM SHALL leave the container, config, and pointers untouched and SHALL report how to use `--force` non-interactively.
 - WHEN a legacy environment from the state-volume design exists, THE SYSTEM SHALL leave it untouched and SHALL NOT select it automatically.
 - WHEN an immutable environment setting needs to change, THE SYSTEM SHALL require creating another environment instead of recreating the container.
 

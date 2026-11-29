@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Complete — directory launcher, discovery/removal UX, final review fixes, and auth-spec alignment implemented and verified |
+| Status | Complete — directory launcher, discovery/removal UX, final review fixes, auth-spec alignment, and typed removal confirmation implemented and verified |
 | Role in SDD | **Ordered work** artifact. Requirements: `requirements.md`. Design: `SDD.md`. |
 
 Rules: one task at a time, in dependency order; add unit tests when behavior is testable without Podman; `[x]` only when the done condition and verification ids pass; update the owning artifact in the same change; write an ADR before treating an SDD §8 question as decided; append follow-up tasks instead of silently widening scope. Requirement ids reference `requirements.md`; U/I ids reference `SDD.md` §10.
@@ -75,7 +75,7 @@ Legacy state-volume tasks T-05, T-07A, T-10A, T-12A, T-13, T-15, T-16, T-19 and 
 
 ## Phase 9 — Environment discovery and removal clarity
 
-- [x] T-39 Make per-directory environment selection discoverable and explicit. Refs R-05, R-06, R-11, R-17, R-18. Depends on T-38. **Done:** U-10 and U-17 pass: `env use NAME [PATH]` changes the stored environment for that canonical directory without touching sandboxes; `env ls/list [PATH]` lists covering environments and marks the one in use with a visible `current` indicator (including for `$PWD` when no path is given); `env rm/remove NAME --force` removes only the owned container and config and clears pointers; docs and specs describe these commands and aliases; `go test ./...`, `go vet ./...`, and `go build ./...` pass.
+- [x] T-39 Make per-directory environment selection discoverable and explicit. Refs R-05, R-06, R-11, R-17, R-18. Depends on T-38. **Done:** U-10 and U-17 pass: `env use NAME [PATH]` changes the stored environment for that canonical directory without touching sandboxes; `env ls/list [PATH]` lists covering environments and marks the one in use with a visible `current` indicator (including for `$PWD` when no path is given); `env rm/remove NAME` removes only the owned container and config and clears pointers (later refined by T-42 with typed `yes`; `--force` bypass); docs and specs describe these commands and aliases; `go test ./...`, `go vet ./...`, and `go build ./...` pass.
 
 ## Phase 10 — Final review corrections
 
@@ -84,6 +84,10 @@ Legacy state-volume tasks T-05, T-07A, T-10A, T-12A, T-13, T-15, T-16, T-19 and 
 ## Phase 11 — Auth spec alignment
 
 - [x] T-41 Align auth specs with the removed `auth` command. Refs R-05, R-09, R-17, R-18. Depends on T-40. **Done:** ADR-0009 records that ADR-0003's in-sandbox principle remains but its CLI mechanism is removed; requirements, SDD, task history, ADR index, and guides no longer describe `opodmancode auth` as available; login is through OpenCode via `shell`/`exec`; U-10 asserts the command is absent and I-06 covers in-sandbox persistence; `go test ./...`, `go vet ./...`, and `go build ./...` pass.
+
+## Phase 12 — Typed removal confirmation
+
+- [x] T-42 Replace the `--force`-only removal guard with an interactive typed-`yes` confirmation. Refs R-05, R-11, R-17, R-18. Depends on T-41. **Done:** `env rm/remove NAME` prompts for `yes` and leaves everything untouched when declined or unreadable; `--force` remains the non-interactive bypass; U-10 covers prompt, decline, and confirmation; requirements, SDD (v1.5), guides, and AGENTS.md are aligned; `go test ./...`, `go vet ./...`, and `go build ./...` pass.
 
 ## Definition of done for the project
 

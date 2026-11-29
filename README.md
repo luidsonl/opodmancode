@@ -87,11 +87,12 @@ Without a path, `env ls`/`env list` lists all environments and marks the one use
 Removal is explicit and container-only:
 
 ```sh
-opodmancode env rm brave_panda --force
-# alias: opodmancode env remove brave_panda --force
+opodmancode env rm brave_panda
+# prompt: Remove brave_panda and its container-local state? Type 'yes' to confirm:
+# alias: opodmancode env remove brave_panda
 ```
 
-`env rm`/`env remove` deletes the managed container and its config file, clears every directory pointer to it, and leaves host project files untouched. Lifecycle commands are `env inspect NAME`, `env start NAME`, `env stop NAME`, and `env restart NAME`.
+`env rm`/`env remove` asks you to type `yes`; use `--force` only for non-interactive scripts. On confirmation it deletes the managed container and its config file, clears every directory pointer to it, and leaves host project files untouched. Lifecycle commands are `env inspect NAME`, `env start NAME`, `env stop NAME`, and `env restart NAME`.
 
 ## Everyday commands
 
@@ -107,8 +108,9 @@ opodmancode env list [PATH]               # alias of env ls
 opodmancode env use NAME [PATH]           # change the environment used for a directory
 opodmancode env inspect NAME
 opodmancode env start NAME | stop NAME | restart NAME
-opodmancode env rm NAME --force              # remove the owned container + config
-opodmancode env remove NAME --force          # alias of env rm
+opodmancode env rm NAME                    # prompt: type 'yes' to confirm removal
+opodmancode env rm NAME --force            # non-interactive confirmation
+opodmancode env remove NAME                # alias of env rm
 
 opodmancode whoami [PATH]                 # name, id, root, workdir, selection source, status
 opodmancode shell [NAME]

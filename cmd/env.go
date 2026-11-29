@@ -1,10 +1,13 @@
 package cmd
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -218,8 +221,8 @@ func addEnvCommands(root *cobra.Command, factories envFactories) {
 		Short:   "Remove an environment's managed container and config only",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if !force {
-				return fmt.Errorf("removing %s destroys its container-local state; rerun with --force to confirm", args[0])
+			if err := confirmRemoval(cmd, args[0], force); err != nil {
+				return err
 			}
 			manager, err := factories.manager()
 			if err != nil {
@@ -241,10 +244,29 @@ func addEnvCommands(root *cobra.Command, factories envFactories) {
 			return err
 		},
 	}
-	removeCmd.Flags().BoolVar(&force, "force", false, "confirm removal of the managed container")
+	removeCmd.Flags().BoolVar(&force, "force", false, "skip the interactive 'yes' confirmation")
 	envCmd.AddCommand(removeCmd)
 
 	root.AddCommand(envCmd)
+}
+
+// confirmRemoval asks the user to type 'yes' before discarding container-local
+// state. --force is the non-interactive escape hatch for scripts.
+func confirmRemoval(cmd *cobra.Command, name string, force bool) error {
+	if force {
+		return nil
+	}
+	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Remove %s and its container-local state? Type 'yes' to confirm: ", name); err != nil {
+		return err
+	}
+	answer, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("read removal confirmation: %w", err)
+	}
+	if strings.TrimSpace(answer) != "yes" {
+		return fmt.Errorf("removal of %s was not confirmed; rerun with --force for non-interactive use", name)
+	}
+	return nil
 }
 
 func newLifecycleCommand(factories envFactories, use, short string, run func(*environment.Manager, context.Context, string) error) *cobra.Command {

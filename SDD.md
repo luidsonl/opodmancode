@@ -8,7 +8,7 @@
 | --- | --- |
 | Document ID | SDD-OC-001 |
 | Design subject | Opodman Code CLI |
-| Version | 1.4 |
+| Version | 1.5 |
 | Status | Accepted design for directory-scoped v1; implemented and verified |
 | Date of issue | 2026-11-28 |
 | Audience | Implementers, testers, maintainers, adapter authors, security reviewer |
@@ -28,6 +28,7 @@
 | 1.2 | 2026-11-28 | Clarified `env use`, `env ls/list` with a `current` indicator, and `env rm/remove` aliases for discoverable directory-scoped selection and removal. |
 | 1.3 | 2026-11-28 | Hardened ownership checks with per-environment labels and a distinct mismatch error; reject relative parent traversal; count path depth by components; honor `--env` in `env ls` and surface stale pointers. |
 | 1.4 | 2026-11-28 | Added ADR-0009 to align auth specs with the already-removed `auth` command; login is in-sandbox via agent/`shell`/`exec`. |
+| 1.5 | 2026-11-29 | `env rm/remove NAME` now asks for a typed `yes` confirmation; `--force` remains the non-interactive bypass. |
 
 ## 1. Introduction
 
@@ -313,7 +314,7 @@ Governs: Patterns use viewpoint. Addresses: DC-02, DC-03.
 | Registry + identifier resolution | CMP-07, CMP-08 | Resolve config identifiers to adapters; unsupported ids fail. |
 | Directory scope | CMP-01/03/05 | Canonical path is explicit authorization and last-used key. |
 | Label-based ownership | CMP-08 | Positive identification of managed containers. |
-| Consent gate for destructive operations | CMP-01/03/08 | `env rm` requires `--force`. |
+| Consent gate for destructive operations | CMP-01/03/08 | `env rm` prompts for typed `yes`; `--force` skips the prompt for non-interactive use. |
 | Context-aware process execution | CMP-08, CMP-09 | `os/exec` argv, stdio/TTY forwarding, signals. |
 
 ### 4.7 Interface view
@@ -346,8 +347,9 @@ opodmancode env list [PATH]               # alias of env ls
 opodmancode env use NAME [PATH]           # change the environment used for PATH
 opodmancode env inspect NAME
 opodmancode env start NAME | stop NAME | restart NAME
-opodmancode env rm NAME --force              # remove only the owned container + config
-opodmancode env remove NAME --force          # alias of env rm
+opodmancode env rm NAME                    # prompt: type 'yes' to confirm removal
+opodmancode env rm NAME --force            # non-interactive confirmation
+opodmancode env remove NAME                # alias of env rm
 
 opodmancode whoami [PATH]                 # current env, name, scope, status
 opodmancode shell [NAME]
@@ -376,7 +378,7 @@ Governs: Interaction viewpoint. Addresses: DC-05.
 | Select environment | `env use NAME [PATH]` | Missing env or env that does not cover PATH → clear error; on success print the new selection; no sandbox state change. |
 | List environments | `env ls/list [PATH]` | With a path, show only covering envs; without one, show all envs; `--env` marks that override as `current`. Ambiguous lists have no `current` row and print guidance; a stale pointer is shown after the candidate list and returned as an error. |
 | Report current env | `whoami [PATH]` | No covering env → clear error; otherwise print name, id, scope, mapped workdir, selection source, and status. |
-| Remove environment | `env rm/remove NAME --force` | Without `--force` → explain destruction; with it remove only the owned container and config; clear every global pointer that referenced NAME. |
+| Remove environment | `env rm/remove NAME` | Prompt asks for typed `yes`; declining leaves everything untouched. Confirmation (or `--force`) removes only the owned container and config; clear every global pointer that referenced NAME. |
 | Store provider preference | `config provider docker` | Preference saved; use fails explicitly as unsupported until adapter exists; no fallback to Podman. |
 
 Launch sequence:
@@ -421,7 +423,7 @@ Governs: State dynamics viewpoint. Addresses: DC-05.
 | Stopped → Running | `env start`, launch, shell, or exec | Start existing container; no recreation. |
 | Running → Running | Launch/exec/shell | Reuse; ensure agent ready. |
 | Running → Stopped | `env stop` | Stop container; writable layer preserved. |
-| Any → Absent | `env rm NAME --force` | Remove only owned container and env config; clear pointer if needed. |
+| Any → Absent | `env rm NAME` + typed `yes` (or `--force`) | Remove only owned container and env config; clear pointer if needed. |
 
 Directory selection is a separate state machine per canonical path: `None → Inherited` picks the deepest covering environment; `None → Selected` requires creating or explicitly choosing an environment; `Inherited → Selected` via `env use NAME [PATH]` or a successful launch updates only config; removing the selected env clears every pointer that referenced it. `--env` overrides selection for one command and never mutates the stored pointer. Legacy state-volume environments are ignored and never auto-selected.
 
@@ -434,7 +436,7 @@ Governs: Resource viewpoint. Addresses: DC-08.
 | Resource | Requirement / budget | Notes |
 | --- | --- | --- |
 | Podman | Installed and operational; rootless preferred | Availability checked before lifecycle actions. |
-| Containers | One managed persistent container per environment | No disposable containers; removal requires `--force`. |
+| Containers | One managed persistent container per environment | No disposable containers; removal requires typed `yes` or `--force`. |
 | Images | Explicit supported set, pinned tags/digests | `debian:12-slim` default, `alpine:3.20` alternative. |
 | Host directory | Canonical existing directory, mounted at `/workspace` | Read/write in container; app never writes/deletes host files. |
 | Network | Podman default networking or `--network host` at creation | No rules, ports, or enforcement (ADR-0005). |
@@ -474,7 +476,7 @@ Assumptions: Podman CLI remains available on target hosts; one developer owns th
 | --- | --- | --- |
 | CMP-01/02/03 CLI/core | Host, trusted | Validate config, directory, and arguments; no provider/agent specifics. |
 | CMP-05 Directory scope | Restricted host data | Canonicalization; no writes/deletes to the project directory. |
-| CMP-08 / Podman runtime | Privileged boundary | Label check; rootless preference; `--force` for removal. |
+| CMP-08 / Podman runtime | Privileged boundary | Label check; rootless preference; typed `yes` or `--force` for removal. |
 | Container + MCP services | Semi-trusted | No implicit host credentials; default network access with no restriction claim (ADR-0005). |
 | Config directory | Sensitive | Validation, versioning, no secrets in files or logs. |
 
@@ -573,7 +575,7 @@ Podman integration tests — separate and gated:
 
 - [x] `opodmancode` prints help; `opodmancode PATH` opens the agent, creating an environment on first use. (U-10, U-13, I-01)
 - [x] Directory-scoped environments with covering-directory selection, last-used per-directory defaults, `--env` override, `whoami`, animal names, and a visible `current` indicator in `env ls/list`. (U-02, U-03, U-13, U-15, U-16, U-17, I-13)
-- [x] `env use NAME [PATH]` changes the directory selection and `env rm/remove NAME --force` removes only the owned container/config and clears pointers. (U-10, U-17, I-14)
+- [x] `env use NAME [PATH]` changes the directory selection and `env rm/remove NAME` asks for typed `yes` (or `--force`) before removing only the owned container/config and clearing pointers. (U-10, U-17, I-14)
 - [x] One reused managed container per environment; shell and exec work in `/workspace`. (I-03, I-04, I-05, I-11)
 - [x] OpenCode installed/configured inside the sandbox and preserved across stop/start. (I-06, I-10)
 - [x] No state volume; container-local data is discarded only by `env rm`. (U-13, I-12, I-14)

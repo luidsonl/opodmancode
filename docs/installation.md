@@ -138,11 +138,12 @@ opodmancode exec brave_panda -- git --version    # use the exact environment nam
 opodmancode --env brave_panda .                  # one-command override
 
 # Remove only that environment's container and config
-opodmancode env rm brave_panda --force
-# alias: opodmancode env remove brave_panda --force
+opodmancode env rm brave_panda
+# prompt: Remove brave_panda and its container-local state? Type 'yes' to confirm:
+# alias: opodmancode env remove brave_panda
 ```
 
-`env create` does not change any directory default; use `env use` for that. `env use` changes the environment used by the canonical directory and never creates, starts, stops, or restarts a sandbox. `--env` is a one-command override and never changes the stored default. `env rm`/`env remove` requires `--force`, removes only the owned container and config, and clears pointers to the removed environment.
+`env create` does not change any directory default; use `env use` for that. `env use` changes the environment used by the canonical directory and never creates, starts, stops, or restarts a sandbox. `--env` is a one-command override and never changes the stored default. `env rm`/`env remove` asks you to type `yes` before removing only the owned container and config and clearing pointers to the removed environment; `--force` skips the prompt for scripts.
 
 OpenCode authentication is performed inside the sandbox. There is no `opodmancode auth` command in v1: start a shell with `opodmancode shell NAME` (or use `exec`) and run the agent's own login there. No host credentials are copied, mounted, or injected (ADR-0009).
 
@@ -154,7 +155,7 @@ OpenCode authentication is performed inside the sandbox. There is no `opodmancod
 | `~/.config/opodmancode/environments/<name>.json` | Canonical environment record: name, id, directory, `/workspace` mount, agent/provider/image/network (v3) |
 | Container writable layer | OpenCode binary, config, credentials, caches, and user tools |
 
-There is no named state volume and no `/state`. Stop/start preserves the writable layer; `env rm NAME --force` (or `env remove NAME --force`) removes only the owned container and its config file, and clears all pointers to it. Host project files are never created, modified, or deleted by Opodman Code.
+There is no named state volume and no `/state`. Stop/start preserves the writable layer; `env rm NAME` (or `env remove NAME`) asks for typed `yes` and then removes only the owned container and its config file, clearing all pointers to it. Host project files are never created, modified, or deleted by Opodman Code.
 
 Legacy state-volume environment configs are skipped rather than migrated; create a new environment for the directory.
 
@@ -187,7 +188,7 @@ go test -tags=integration ./...
 
 Override the image with `OPODMANCODE_TEST_IMAGE=alpine:3.20`. The suite covers container reuse, stop/start persistence, `/workspace` mounts, default/host networking, ownership, unrelated-container safety, and container-only removal.
 
-A quick manual smoke test is the sequence in section 3, followed by `whoami`, `shell`, `exec`, and `env rm --force`.
+A quick manual smoke test is the sequence in section 3, followed by `whoami`, `shell`, `exec`, and `env rm NAME` with typed `yes`.
 
 ## 9. Troubleshooting
 
@@ -198,7 +199,7 @@ A quick manual smoke test is the sequence in section 3, followed by `whoami`, `s
 - **`which environment is in use here?`** — run `opodmancode whoami PATH` for the full report or `env ls PATH` for the candidate list with the `current` indicator. `opodmancode --env NAME env ls PATH` marks NAME for that command only.
 - **`stale directory environment pointer`** — the stored default was removed or no longer covers the directory; `env ls PATH` prints the candidates and then returns the error. Pick one with `env use NAME PATH`.
 - **`managed sandbox ownership mismatch`** — a labelled container belongs to a different environment. Opodman Code will not start, stop, or remove it; inspect the environment config and container labels before changing anything.
-- **`remove an environment`** — run `env rm NAME --force` (or `env remove NAME --force`); without `--force` the command explains that container-local state will be discarded.
+- **`remove an environment`** — run `env rm NAME` (or `env remove NAME`) and type `yes` at the prompt; nothing is removed if you decline. Use `--force` only in non-interactive scripts.
 - **`provider docker is configured but no Docker adapter exists`** — run `opodmancode config provider podman` and create a new environment.
 - **OpenCode install fails** — check container network access and rerun launch; the installer runs inside the sandbox.
 - **Permission denied on the mount** — the Podman adapter uses private SELinux relabelling (`:Z`); check that Podman/SELinux is healthy on your host.
@@ -209,7 +210,8 @@ Remove each environment first. This deletes its managed container and config and
 
 ```sh
 opodmancode env ls
-opodmancode env rm NAME --force          # or: env remove NAME --force
+opodmancode env rm NAME                # or: env remove NAME; type 'yes'
+opodmancode env rm NAME --force        # non-interactive scripts only
 ```
 
 Then remove the binary and, if you no longer want any settings:

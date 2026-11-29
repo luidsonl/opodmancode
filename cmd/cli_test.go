@@ -481,6 +481,39 @@ func TestEnvListAliasAndRemoveAlias(t *testing.T) {
 	}
 }
 
+func TestEnvRemoveRequiresTypedYes(t *testing.T) {
+	deps := newCmdTestDeps(t)
+	project := makeProject(t, "repo")
+	mustExecute(t, deps, "", "env", "create", project, "--name", "curious_otter")
+
+	out, err := executeRootCommand(deps, "no\n", "env", "rm", "curious_otter")
+	if err == nil || !strings.Contains(err.Error(), "was not confirmed") {
+		t.Fatalf("declined removal error = %v", err)
+	}
+	if !strings.Contains(out, "Type 'yes' to confirm") {
+		t.Fatalf("removal prompt missing from %q", out)
+	}
+	if _, err := deps.manager.Get("curious_otter"); err != nil {
+		t.Fatalf("declined removal deleted config: %v", err)
+	}
+	if len(deps.provider.sandboxes) != 1 {
+		t.Fatalf("declined removal touched sandboxes: %d left", len(deps.provider.sandboxes))
+	}
+
+	out, err = executeRootCommand(deps, "", "env", "rm", "curious_otter")
+	if err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("empty confirmation error = %v, want --force guidance", err)
+	}
+
+	out = mustExecute(t, deps, "yes\n", "env", "rm", "curious_otter")
+	if !strings.Contains(out, "removed curious_otter") {
+		t.Fatalf("confirmed removal output = %q", out)
+	}
+	if len(deps.provider.sandboxes) != 0 {
+		t.Fatalf("confirmed removal left %d managed containers", len(deps.provider.sandboxes))
+	}
+}
+
 func countCurrentRows(out, name string) int {
 	count := 0
 	for _, line := range strings.Split(out, "\n") {
