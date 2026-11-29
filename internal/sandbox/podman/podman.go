@@ -84,8 +84,6 @@ func (a Adapter) Create(ctx context.Context, config sandbox.Config) (sandbox.San
 	if config.StateVolume != "" {
 		args = append(args, "--volume", config.StateVolume+":"+stateMountPath+":"+sandboxMountReadWrite+",Z")
 	}
-	// Network rules remain per-environment policy records. Podman -p is
-	// inbound publishing and is deliberately not used as outbound control.
 	args = append(args, config.Image, "tail", "-f", "/dev/null")
 
 	out, err := a.runner.Output(ctx, args...)

@@ -17,7 +17,6 @@ func NewRootCmd(version string) *cobra.Command {
 	root := newRootCmd(version, newAppFactories())
 	addEnvCommands(root, factories)
 	addVolumeCommands(root, factories)
-	addPortCommands(root, factories)
 	addExecutionCommands(root, factories)
 	addLaunchCommand(root, factories)
 	addAuthCommand(root, factories)

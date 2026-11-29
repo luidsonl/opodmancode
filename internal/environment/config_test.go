@@ -103,6 +103,9 @@ func TestStoreMigratesVersion1AndPreservesUnknownFields(t *testing.T) {
 	if got := strings.TrimSpace(string(cfg.UnknownFields()["future"])); got != "true" {
 		t.Fatalf("unknown future = %q, want true", got)
 	}
+	if got := strings.TrimSpace(string(cfg.UnknownFields()["network"])); !strings.Contains(got, "restricted") {
+		t.Fatalf("legacy network field = %q, want preserved but unused", got)
+	}
 
 	if err := store.Save(cfg); err != nil {
 		t.Fatalf("save migrated config: %v", err)
@@ -111,7 +114,7 @@ func TestStoreMigratesVersion1AndPreservesUnknownFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read saved: %v", err)
 	}
-	for _, want := range []string{`"version": 2`, `"state_volume": "` + StateVolumeName(id) + `"`, `"future": true`} {
+	for _, want := range []string{`"version": 2`, `"state_volume": "` + StateVolumeName(id) + `"`, `"future": true`, `"network"`} {
 		if !strings.Contains(string(data), want) {
 			t.Fatalf("saved config %s does not contain %s", data, want)
 		}

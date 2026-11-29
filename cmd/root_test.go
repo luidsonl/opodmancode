@@ -43,6 +43,23 @@ func TestEnvFlagIsParsedWithoutChangingOtherState(t *testing.T) {
 	}
 }
 
+func TestPortsCommandIsNotRegistered(t *testing.T) {
+	root := NewRootCmd("v-test")
+	for _, command := range root.Commands() {
+		if command.Name() == "ports" {
+			t.Fatal("ports command must not be registered: v1 has no network policy")
+		}
+	}
+
+	var out bytes.Buffer
+	root.SetArgs([]string{"ports"})
+	root.SetOut(&out)
+	root.SetErr(&out)
+	if err := root.Execute(); err == nil {
+		t.Fatal("expected ports to be an unknown command")
+	}
+}
+
 func TestUnknownCommandFailsExplicitly(t *testing.T) {
 	root := NewRootCmd("v-test")
 	var out bytes.Buffer

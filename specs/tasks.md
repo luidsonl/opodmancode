@@ -2,14 +2,14 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Draft — not started |
+| Status | In progress — implementation complete through Phase 6; hardening and final verification pending |
 | Role in SDD | **Ordered work** artifact. Requirements: `requirements.md`. Design: `SDD.md`. |
 
 Rules: one task at a time, in dependency order; add unit tests when behavior is testable without Podman; `[x]` only when the done condition and verification ids pass; update the owning artifact in the same change; write an ADR before treating an SDD §8 question as decided; append follow-up tasks instead of silently widening scope. Requirement ids reference `requirements.md`; U/I ids reference `SDD.md` §10.
 
 ## Phase 0 — Resolve blocking questions
 
-- [x] T-00 Resolve Q-03 (supported base images + default), Q-05 (compatibility model), Q-04 (in-sandbox auth), Q-02 (migration strategy), Q-01 (network enforcement) as needed by their phase. **Done:** Q-05 ADR-0001; Q-03 ADR-0002; Q-04 ADR-0003; Q-02 ADR-0004 (state volume + consent-gated recreation; tools on `/state`, core image only in container); Q-01 explicitly deferred to Phase 6 in `SDD.md` §8. Affected artifacts updated.
+- [x] T-00 Resolve Q-03 (supported base images + default), Q-05 (compatibility model), Q-04 (in-sandbox auth), Q-02 (migration strategy), Q-01 (network enforcement) as needed by their phase. **Done:** Q-05 ADR-0001; Q-03 ADR-0002; Q-04 ADR-0003; Q-02 ADR-0004 (state volume + consent-gated recreation; tools on `/state`, core image only in container); Q-01 ADR-0005 (no v1 rule model, `ports` commands, or enforcement; Podman default networking). Affected artifacts updated.
 
 ## Phase 1 — Foundation (depends on T-00 for Q-03/Q-05)
 
@@ -47,18 +47,18 @@ Rules: one task at a time, in dependency order; add unit tests when behavior is 
 - [x] T-15 Wire `volumes ls/add/rm` and cwd launch authorization guidance. Refs R-05, R-12. Depends on T-14. **Done:** U-10 passes in `cmd/volumes_test.go` and `cmd/launch_test.go`: authorization is per-env, `.`/absolute launch paths are resolved against stored mounts, and unauthorized paths fail with `volumes add` guidance without starting a sandbox; gated I-07/I-08 pass in `internal/sandbox/podman/mount_integration_test.go` (`internal/sandbox/podman/lifecycle_test.go` covers `:Z` argv).
 - [x] T-16 Implement consent-gated recreation that reattaches the state volume; enumerate preserved/lost data. Refs R-11, R-19. Depends on T-10A, T-12A, T-15. **Done:** ADR-0004 linked; U-12 passes in `internal/environment/manager_test.go` and `cmd/env_test.go` (plan lists preserved `/state` + host bind data and lost writable-layer data, `--yes` required, config saved only after replacement exists); gated I-12/I-13 pass in `internal/environment/recreation_integration_test.go`: declining changes nothing, consented recreation reattaches state, keeps new host mounts, loses writable-layer data, and leaves unrelated containers untouched.
 
-## Phase 6 — Network restrictions (depends on Phase 3; T-00 for Q-01)
+## Phase 6 — Network scope (closed by ADR-0005)
 
-- [x] T-17 Implement per-environment rule model, validation, and `ports ls/add/rm`. Refs R-13. **Done:** U-09 passes in `internal/network/network_test.go`, `internal/environment/manager_test.go`, and `cmd/ports_test.go`: rules validate safe names/hosts/ports/protocols and reject duplicates, authorizations are per-env and revocable, and CLI output states that policy is not enforcement (Q-01 remains open).
-- [ ] T-18 Implement chosen outbound enforcement mechanism and MCP transport handling. Refs R-03, R-13. **Done:** Q-01 ADR linked; I-09 proves restrictions; limitations documented.
+- [x] T-17 Remove the per-environment rule model and `ports ls/add/rm` from v1. Refs R-03, R-05. Depends on T-00. **Done:** Q-01 is answered by ADR-0005; U-01 and U-10 pass in `internal/environment/config_test.go` and `cmd/root_test.go`: legacy `network` JSON is preserved but inert, `ports` is an unknown command, and no network fields remain in config, `SandboxConfig`, or the provider contract.
+- [x] T-18 Close outbound enforcement and MCP transport handling as out of scope for v1. Refs R-03. Depends on T-17. **Done:** ADR-0005 linked; no enforcement is claimed, no I-09 is required; Podman default networking and STDIO/HTTP/SSE MCP behavior are documented in `SDD.md` §4.5 and §4.10.
 
 ## Phase 7 — Hardening and documentation (depends on Phases 1–6)
 
 - [ ] T-19 Review all error paths for actionable diagnostics and no implicit fallbacks. Refs R-17. **Done:** failure-path checklist in `SDD.md` §4.8 satisfied.
-- [ ] T-20 Run full unit suite and gated integration suite. Refs R-18. **Done:** `go test ./...` passes without Podman; all I-01…I-12 pass with Podman.
+- [ ] T-20 Run full unit suite and gated integration suite. Refs R-18. **Done:** `go test ./...` passes without Podman; all I-01…I-08 and I-10…I-13 pass with Podman.
 - [ ] T-21 Verify persistence, migration, and no-unrelated-container claims; update `SDD.md` §10 evidence. Refs R-02, R-11, R-18. **Done:** acceptance checklist items are evidenced.
 - [ ] T-22 Complete `README.md` install/usage docs and cross-artifact consistency review. Refs R-05. **Done:** README commands match implementation; `requirements.md`, `SDD.md`, and this file have no stale ids.
 
 ## Definition of done for the project
 
-All tasks `[x]`, all U/I checks passing, all open questions Q-01…Q-05 resolved or explicitly documented as limitations, and no drift between requirements, design, tasks, and code.
+All tasks `[x]`, all U/I checks passing, all questions Q-01…Q-05 resolved by ADRs, and no drift between requirements, design, tasks, and code.

@@ -30,22 +30,13 @@ type Mount struct {
 	Mode   string
 }
 
-// NetworkRule is an outbound destination associated with an environment.
-type NetworkRule struct {
-	Name     string
-	Host     string
-	Port     int
-	Protocol string
-}
-
 // Config is provider-neutral sandbox creation input.
 type Config struct {
-	Name         string
-	Image        string
-	Labels       map[string]string
-	StateVolume  string
-	Mounts       []Mount
-	NetworkRules []NetworkRule
+	Name        string
+	Image       string
+	Labels      map[string]string
+	StateVolume string
+	Mounts      []Mount
 }
 
 // ExecOptions controls one command execution.

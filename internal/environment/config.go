@@ -15,7 +15,6 @@ import (
 
 	"opodmancode/internal/config"
 	"opodmancode/internal/image"
-	"opodmancode/internal/network"
 	"opodmancode/internal/sandbox"
 	"opodmancode/internal/volumes"
 )
@@ -30,8 +29,6 @@ const legacyVersion = 1
 const (
 	MountModeReadWrite = "rw"
 	MountModeReadOnly  = "ro"
-	NetworkRestricted  = "restricted"
-	NetworkOpen        = "open"
 )
 
 var (
@@ -54,13 +51,8 @@ type SandboxConfig struct {
 	ContainerName string `json:"container_name"`
 }
 
-// NetworkConfig records per-environment network policy and rules.
-type NetworkConfig struct {
-	Policy   string                `json:"policy"`
-	Services []sandbox.NetworkRule `json:"services,omitempty"`
-}
-
-// Config is a versioned per-environment configuration file.
+// Config is a versioned per-environment configuration file. v1 has no network
+// rule model; a legacy `network` field is preserved as an unknown field.
 type Config struct {
 	Version     int             `json:"version"`
 	ID          string          `json:"id"`
@@ -70,7 +62,6 @@ type Config struct {
 	StateVolume string          `json:"state_volume"`
 	Packages    []string        `json:"packages,omitempty"`
 	Mounts      []sandbox.Mount `json:"mounts,omitempty"`
-	Network     NetworkConfig   `json:"network"`
 
 	unknown map[string]json.RawMessage
 }
@@ -96,7 +87,6 @@ func New(name, agentName, providerName, imageName string) (*Config, error) {
 			Image:         imageName,
 			ContainerName: ContainerName(name),
 		},
-		Network: NetworkConfig{Policy: NetworkRestricted},
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -131,12 +121,11 @@ func (c Config) Labels() map[string]string {
 // SandboxConfig converts the environment settings into provider-neutral input.
 func (c Config) SandboxConfig() sandbox.Config {
 	return sandbox.Config{
-		Name:         c.Sandbox.ContainerName,
-		Image:        c.Sandbox.Image,
-		Labels:       c.Labels(),
-		StateVolume:  c.StateVolume,
-		Mounts:       append([]sandbox.Mount(nil), c.Mounts...),
-		NetworkRules: append([]sandbox.NetworkRule(nil), c.Network.Services...),
+		Name:        c.Sandbox.ContainerName,
+		Image:       c.Sandbox.Image,
+		Labels:      c.Labels(),
+		StateVolume: c.StateVolume,
+		Mounts:      append([]sandbox.Mount(nil), c.Mounts...),
 	}
 }
 
@@ -189,15 +178,7 @@ func (c Config) Validate() error {
 		}
 		seenPackages[pkg] = true
 	}
-	if err := volumes.ValidateStored(c.Mounts); err != nil {
-		return err
-	}
-	switch c.Network.Policy {
-	case NetworkRestricted, NetworkOpen:
-	default:
-		return fmt.Errorf("unsupported network policy %q", c.Network.Policy)
-	}
-	return network.ValidateRules(c.Network.Services)
+	return volumes.ValidateStored(c.Mounts)
 }
 
 // UnknownFields returns preserved fields from a future config version.
@@ -233,7 +214,7 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 	c.unknown = make(map[string]json.RawMessage)
 	known := map[string]bool{
 		"version": true, "id": true, "name": true, "agent": true,
-		"sandbox": true, "state_volume": true, "packages": true, "mounts": true, "network": true,
+		"sandbox": true, "state_volume": true, "packages": true, "mounts": true,
 	}
 	for key, value := range raw {
 		if !known[key] {

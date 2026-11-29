@@ -8,13 +8,13 @@
 | --- | --- |
 | Document ID | SDD-OC-001 |
 | Design subject | Opodman Code CLI |
-| Version | 0.8 |
-| Status | Draft — pre-implementation |
+| Version | 0.9 |
+| Status | Draft — implementation aligned; hardening and final verification pending |
 | Date of issue | 2026-11-28 |
 | Audience | Implementers, testers, maintainers, adapter authors, security reviewer |
 | Scope | Whole system: v1 = Go CLI + OpenCode agent + Podman provider |
 | Workflow role | Design artifact; requirements in `specs/requirements.md`, work order in `specs/tasks.md` |
-| Out of scope | Docker and other agents/providers; full MCP management; host credential sharing |
+| Out of scope | Docker and other agents/providers; full MCP management; host credential sharing; network policy/enforcement (ADR-0005) |
 
 ### Revision history
 
@@ -28,6 +28,7 @@
 | 0.6 | 2026-11-28 | Closed Q-03 with ADR-0002: Debian default plus Alpine. |
 | 0.7 | 2026-11-28 | Added Podman-first runtime detection with Docker reported as unsupported. |
 | 0.8 | 2026-11-28 | Closed Q-04 with ADR-0003: in-sandbox OpenCode login only. |
+| 0.9 | 2026-11-28 | Closed Q-01 with ADR-0005: removed v1 network policy, rules, `ports` commands, and enforcement; aligned traceability and verification. |
 
 ### Contents
 
@@ -55,7 +56,7 @@ Agent-facing rules are in `AGENTS.md`; OpenCode enforcement is in `opencode.json
 
 The repository is greenfield. Developers run coding agents against host projects, but agents need host files and services while the host must stay protected. Containers provide the isolation boundary; a persistent container per environment preserves installed tools, agent state, and configuration across invocations.
 
-The core must be a modular environment manager, not a wrapper around OpenCode or Podman. Agents and providers are selected by identifier and reached through interfaces, so a new adapter does not rewrite lifecycle logic. Environments are independent of any language, framework, or repository. Security claims must be enforceable: a config file listing allowed destinations is not a network boundary.
+The core must be a modular environment manager, not a wrapper around OpenCode or Podman. Agents and providers are selected by identifier and reached through interfaces, so a new adapter does not rewrite lifecycle logic. Environments are independent of any language, framework, or repository. Security claims must be enforceable: v1 makes no network-isolation claim and uses Podman default networking (ADR-0005).
 
 v1 supports **OpenCode + Podman** only. Any other combination needs a new adapter, a spec change, and new verification before it can be offered.
 
@@ -63,9 +64,9 @@ v1 supports **OpenCode + Podman** only. Any other combination needs a new adapte
 
 **Goals**
 
-1. One CLI for environment lifecycle, launch, shell, exec, mount authorization, and network rules.
+1. One CLI for environment lifecycle, launch, shell, exec, and mount authorization.
 2. Persistent environments with independently selected agent, provider, and base image.
-3. Least-privilege defaults for filesystem, credentials, network, and container ownership.
+3. Least-privilege defaults for filesystem, credentials, and container ownership; no network-restriction claim.
 4. New agents/providers added as adapters without changing core lifecycle logic.
 5. Versioned, validated configuration and actionable errors.
 6. Unit tests that do not require Podman.
@@ -75,7 +76,7 @@ v1 supports **OpenCode + Podman** only. Any other combination needs a new adapte
 - Docker, Claude Code, Codex, Hermes, or any unsupported combination shown as available.
 - Disposable containers for normal execution; silent container recreation.
 - Full MCP management, automatic host credential sharing, or unrestricted image choice.
-- Advertising network isolation that is not enforced and connectivity-tested.
+- Network policy, port management, or outbound enforcement claims (ADR-0005).
 
 ### 1.4 Design constraints (invariants)
 
@@ -83,7 +84,7 @@ v1 supports **OpenCode + Podman** only. Any other combination needs a new adapte
 2. No provider commands or agent install logic in core packages.
 3. No disposable containers for normal runs; no silent recreation; no loss of persistent state.
 4. No automatic mount of unauthorized directories or sensitive host paths.
-5. Config-only network rules are not a security boundary.
+5. v1 has no network rules or enforcement; Podman default networking is documented, not advertised as a boundary (ADR-0005).
 6. Never manage containers not positively identified as ours.
 7. No unsupported integrations, no speculative abstractions, small interfaces.
 8. Explicit behavior over implicit fallback; never silently switch env, agent, or provider.
@@ -182,13 +183,11 @@ flowchart TB
   CMP02 --> CMP04["CMP-04 config"]
   CMP02 --> CMP09["CMP-09 terminal"]
   CMP03 --> CMP05["CMP-05 volumes"]
-  CMP03 --> CMP06["CMP-06 network"]
   CMP03 --> CMP07["CMP-07 agent registry + opencode"]
   CMP03 --> CMP08["CMP-08 sandbox registry + podman"]
   CMP07 --> IF02["IF-02 Sandbox interface"]
   CMP08 --> IF03["IF-03 SandboxProvider interface"]
   CMP08 --> CMP05
-  CMP08 --> CMP06
   CMP08 --> CMP10
 ```
 
@@ -199,7 +198,6 @@ flowchart TB
 | CMP-03 | Environment manager | Environment model, lifecycle, active selection rules | `internal/environment` |
 | CMP-04 | Config store | Load/write/validate/migrate versioned JSON | `internal/config` |
 | CMP-05 | Volume manager | Canonicalization, authorization, mount policy | `internal/volumes` |
-| CMP-06 | Network manager | Per-environment rules and enforcement integration | `internal/network` |
 | CMP-07 | Agent side | Registry, Agent interface, OpenCode adapter | `internal/agent`, `internal/agent/opencode` |
 | CMP-08 | Sandbox side | Registry, SandboxProvider interface, Podman adapter | `internal/sandbox`, `internal/sandbox/podman` |
 | CMP-09 | Terminal | TTY detection, stdio forwarding, signal handling | `internal/terminal` |
@@ -214,10 +212,9 @@ Governs: Logical viewpoint. Addresses: DC-02, DC-03.
 | `Agent` | Interface | Install/configure/version/launch the selected agent in a sandbox | No OpenCode specifics in core. |
 | `SandboxProvider` | Interface | Lifecycle, inspect, exec, shell, availability, owned state volumes | No Podman specifics in core. |
 | `Sandbox` | Interface | Handle passed to an agent; executes inside a sandbox | Provided by provider adapter. |
-| `Environment` | Entity | Binds id, name, agent, provider, image, mounts, rules, sandbox id, state | Not tied to language or project. |
+| `Environment` | Entity | Binds id, name, agent, provider, image, mounts, sandbox id, state | Not tied to language or project. |
 | `Mount` | Value | Canonical host path, container target, `ro`/`rw`, environment id | Explicit per-env authorization; no symlink/traversal/overlap; targets under `/workspace`, never `/state`; attached at create with private SELinux relabelling. |
-| `NetworkRule` | Value | name, host, port, protocol, environment id | Outbound only; not enforcement by itself. |
-| `SandboxConfig` | Value | Image, labels, state volume, mounts, network | Immutable parts require recreation consent. |
+| `SandboxConfig` | Value | Image, labels, state volume, mounts | Immutable parts require recreation consent. |
 | `AgentConfig` / `LaunchOptions` | Value | Agent version/config and launch arguments | Adapter-owned fields. |
 | `ExecOptions` / `ShellOptions` | Value | Working directory, env, TTY, stdio | Context-aware; no shell strings. |
 | `GlobalConfig` / `EnvironmentConfig` | Entities | Versioned persistent JSON | Validate on load and before write. |
@@ -247,7 +244,7 @@ type Agent interface {
 }
 ```
 
-Registries are populated at the composition root: `agentRegistry.Register("opencode", opencode.New())`, `sandboxRegistry.Register("podman", podman.New())`. Capability checks (OS, runtime deps, writable config dir, TTY, network, privileges) live in adapters.
+Registries are populated at the composition root: `agentRegistry.Register("opencode", opencode.New())`, `sandboxRegistry.Register("podman", podman.New())`. Capability checks (OS, runtime deps, writable config dir, TTY, privileges) live in adapters; v1 capability types declare agents and images only (ADR-0005).
 
 Compatibility is adapter-declared (ADR-0001): adapters declare which agent/provider/image combinations they support, and the registry validates a requested combination before lifecycle actions. Core owns the validation flow, not the facts. Unsupported combinations fail explicitly without fallback.
 
@@ -255,19 +252,18 @@ Compatibility is adapter-declared (ADR-0001): adapters declare which agent/provi
 
 Governs: Dependency viewpoint. Addresses: DC-03. Row depends on column.
 
-| Depends on | CMP-01 | CMP-02 | CMP-03 | CMP-04 | CMP-05 | CMP-06 | CMP-07 | CMP-08 | CMP-10 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| CMP-01 CLI | — | X | | | | | | | X |
-| CMP-02 App | | — | X | X | | | X | X | |
-| CMP-03 Environment | | | — | X | X | X | X | X | |
-| CMP-04 Config | | | | — | | | | | |
-| CMP-05 Volumes | | | | X | — | | | | |
-| CMP-06 Network | | | | X | | — | | | |
-| CMP-07 Agent / OpenCode | | | | | | | — | X (via `Sandbox`) | |
-| CMP-08 Sandbox / Podman | | | | | X | X | | — | X |
-| CMP-10 Runtime detection | | | | | | | | | — |
+| Depends on | CMP-01 | CMP-02 | CMP-03 | CMP-04 | CMP-05 | CMP-07 | CMP-08 | CMP-10 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| CMP-01 CLI | — | X | | | | | | X |
+| CMP-02 App | | — | X | X | | X | X | |
+| CMP-03 Environment | | | — | X | X | X | X | |
+| CMP-04 Config | | | | — | | | | |
+| CMP-05 Volumes | | | | X | — | | | |
+| CMP-07 Agent / OpenCode | | | | | | — | X (via `Sandbox`) | |
+| CMP-08 Sandbox / Podman | | | | | X | | — | X |
+| CMP-10 Runtime detection | | | | | | | | — |
 
-Cycles: none. Change impact: `IF-02`/`IF-03` changes touch the environment manager and both adapters; config schema changes require a migration and affect CMP-03/05/06. Core must not import `internal/agent/opencode` or `internal/sandbox/podman`; registration wires them in `cmd`.
+Cycles: none. Change impact: `IF-02`/`IF-03` changes touch the environment manager and both adapters; config schema changes require a migration and affect CMP-03/05. Core must not import `internal/agent/opencode` or `internal/sandbox/podman`; registration wires them in `cmd`.
 
 ### 4.5 Information view
 
@@ -276,9 +272,8 @@ Governs: Information viewpoint. Addresses: DC-04.
 | ID | Entity | Key attributes | Store | Classification | Retention |
 | --- | --- | --- | --- | --- | --- |
 | ENT-01 | Global config | `version`, `default_environment` | `~/.config/opodmancode/config.json` | User config | Until changed by user |
-| ENT-02 | Environment config | `id`, `name`, agent, sandbox/image, container name, state volume, mounts, network, state | `~/.config/opodmancode/environments/<name>.json` | User config | Until `env rm` |
+| ENT-02 | Environment config | `id`, `name`, agent, sandbox/image, container name, state volume, mounts, state | `~/.config/opodmancode/environments/<name>.json` | User config | Until `env rm` |
 | ENT-03 | Mount | canonical host, target, mode, environment id | Inside ENT-02 | Authorization record | With environment |
-| ENT-04 | Network rule | name, host, port, protocol, environment id | Inside ENT-02 | Policy record | With environment |
 | ENT-05 | Sandbox state | container id/name, labels, status | Podman runtime | Operational | With container |
 | ENT-06 | Secrets | none stored | Not applicable | Must never be persisted in config or logs | — |
 | ENT-07 | State volume | name, ownership labels, `/state` contents | Podman named volume | Persistent tool/agent state | Until `env rm` |
@@ -305,21 +300,15 @@ Environment config:
   "packages": ["git", "jq"],
   "mounts": [
     { "host": "/home/user/projects/api", "target": "/workspace/api", "mode": "rw" }
-  ],
-  "network": {
-    "policy": "restricted",
-    "services": [
-      { "name": "mcp-filesystem", "host": "host.containers.internal", "port": 3000, "protocol": "tcp" }
-    ]
-  }
+  ]
 }
 ```
 
-Validation on load and before writes: unsupported agent/provider/image, missing fields, invalid paths/ports/rules, duplicate ids, version mismatches. Unknown fields are preserved when discarding them could destroy future-version data. Config is typed, versioned, and extensible with agent/provider-specific sections.
+Validation on load and before writes: unsupported agent/provider/image, missing fields, invalid paths/mounts/state volume names, duplicate ids, version mismatches. Unknown fields are preserved when discarding them could destroy future-version data. Config is typed, versioned, and extensible with agent/provider-specific sections.
 
 **State volume (ENT-07, ADR-0004):** every environment owns a labelled named volume mounted at `/state`. Agent binaries, configuration, credentials, caches, and user-installed tools live there; `HOME`, `XDG_*`, tool prefixes, and `PATH` point at volume-backed paths. The Podman adapter uses private relabelling (`:Z`) so state remains readable after recreation with a different SELinux MCS label. System packages from the declarative `packages` manifest are reapplied per container because they live in the image/writable layer, not on the volume. The container writable layer otherwise holds only the core image plus minimal bootstrap prerequisites. Immutable changes recreate the container with the same volume behind explicit consent.
 
-**Network rules (ENT-04, CMP-06, Q-01 open):** `internal/network` validates `{name, host, port, protocol}` rules (simple names, safe hosts, valid port/protocol, unique names and destinations). `ports ls/add/rm` stores per-environment declarative policy and states explicitly that no enforcement is active. Podman `-p` remains inbound publishing and is never used as outbound control. Enforcement and MCP transport handling stay blocked on an ADR for Q-01 (T-18).
+**Networking (ADR-0005, Q-01 answered):** v1 has no per-environment network rules, `ports` commands, or outbound enforcement. Containers use Podman default networking; STDIO MCP servers need no port rule and HTTP/SSE MCP servers reach whatever host or network services are already reachable from the container. Podman `-p` remains inbound publishing and is never used as outbound control. No network isolation or restriction is advertised. A legacy `network` JSON field is preserved as an unknown field but has no effect.
 
 **Base images (ENT-02):** v1 supports `debian:12-slim` (default) and `alpine:3.20` (ADR-0002). Selection is a per-environment setting in setup and `env create --image alpine`. Keep an explicit supported set with pinned tags/digests; do not accept arbitrary image strings into core. Do not assume one libc, shell, or package manager: `apt`/`dpkg` and `apk`/musl handling belongs to the agent adapter. Changing an image follows §4.9 recreation rules.
 
@@ -331,7 +320,7 @@ Governs: Patterns use viewpoint. Addresses: DC-02, DC-03.
 | --- | --- | --- |
 | Ports and adapters | CMP-02/03 → CMP-07/08 | Keep core independent of OpenCode and Podman. |
 | Registry + identifier resolution | CMP-07, CMP-08 | Resolve config identifiers to adapters; unsupported ids fail. |
-| Policy object | CMP-05, CMP-06 | Mount authorization and network rules are explicit per-env policy. |
+| Policy object | CMP-05 | Mount authorization is explicit per-env policy; v1 has no network policy (ADR-0005). |
 | Label-based ownership | CMP-08 | Positive identification of managed containers. |
 | Consent gate for destructive operations | CMP-02/03/08 | Recreation/removal requires explicit user consent. |
 | Context-aware process execution | CMP-08, CMP-09 | `os/exec` argv, stdio/TTY forwarding, signals. |
@@ -345,10 +334,9 @@ Governs: Interface viewpoint. Addresses: DC-01, DC-03, DC-09.
 | IF-01 | CLI | CMP-01 | DS-04 | Commands below | Actionable errors; non-interactive flags | §4.7 command list |
 | IF-02 | `Sandbox` handle | CMP-08 | CMP-07 | Exec, shell, inspect | Context cancellation | §4.3 |
 | IF-03 | `SandboxProvider` | CMP-08 | CMP-02/03 | Lifecycle, availability, inspect | Unsupported operation explicit | §4.3 |
-| IF-04 | Config files | CMP-04 | CMP-02/03/05/06 | Load, validate, write, migrate | Validation errors, version mismatch | §4.5 |
+| IF-04 | Config files | CMP-04 | CMP-02/03/05 | Load, validate, write, migrate | Validation errors, version mismatch | §4.5 |
 | IF-05 | Podman CLI | External | CMP-08 | Lifecycle/exec argv, labels | Missing/unavailable Podman, exit codes | No `sh -c` |
 | IF-06 | Host filesystem | External | CMP-05 | Bind mounts, path canonicalization | Unauthorized path, symlink escape | Explicit authorization |
-| IF-07 | MCP / host services | External | CMP-06 | Outbound rules | Unauthorized destination | STDIO needs no port; HTTP/SSE do |
 | IF-08 | Runtime detection | CMP-10 | CMP-01, CMP-08 | Probe Podman first, detect Docker | Missing Podman; Docker unsupported diagnostic | No fallback; argv only |
 
 ```bash
@@ -367,11 +355,6 @@ opodmancode env create development --agent opencode --provider podman --image al
 opodmancode volumes ls [--env development]
 opodmancode volumes add /path/to/project [--read-only] [--env development]
 opodmancode volumes rm /path/to/project [--env development]
-
-opodmancode ports ls [--env development]
-opodmancode ports add --env development --name mcp-filesystem \
-  --host host.containers.internal --port 3000 --protocol tcp
-opodmancode ports rm --env development mcp-filesystem
 ```
 
 Without `--env`, commands use the global active environment. First run and `init` run the wizard: choose agent/provider from *supported* options, verify dependencies and runtime, prepare image/artifacts, install and configure the agent inside the sandbox, create and save config, print a summary. Missing dependencies produce installation guidance; the wizard never silently installs host software.
@@ -388,7 +371,6 @@ Governs: Interaction viewpoint. Addresses: DC-05.
 | Authenticate agent | `auth [NAME]` | Missing env → clear error; guidance is adapter-owned and no host credential is copied, mounted, or injected (ADR-0003). |
 | Authorize mount | `volumes add` | Symlink/traversal/overlap/destination conflict → reject. |
 | Recreate sandbox | `env recreate NAME [--image IMAGE]` | Without `--yes`, print the plan (image, mounts, preserved `/state` + host bind data, lost writable-layer data) and leave the container untouched; with `--yes`, remove only the owned container and create it again with the same state volume. |
-| Authorize destination | `ports add` | Invalid rule or unsupported combination → reject. |
 | First-run setup | first invocation / `init` | Missing Podman → installation guidance; no host install. |
 
 Launch sequence:
@@ -412,7 +394,7 @@ sequenceDiagram
   R-->>A: adapters or unsupported error
   A->>SP: CheckAvailability + Inspect(id)
   alt sandbox absent
-    A->>SP: Create(SandboxConfig with labels/mounts/network)
+    A->>SP: Create(SandboxConfig with labels/mounts/state volume)
   else stopped
     A->>SP: Start(id)
   else running
@@ -446,7 +428,7 @@ stateDiagram-v2
 
 | Transition | Guard | Action |
 | --- | --- | --- |
-| Absent → Stopped | Provider available, config valid, supported combination | Create labelled persistent container; apply mounts/network. |
+| Absent → Stopped | Provider available, config valid, supported combination | Create labelled persistent container; apply state volume and authorized mounts. |
 | Stopped → Running | `env start` or launch | Start existing container; no recreation. |
 | Running → Running | Launch/exec/shell | Reuse; ensure agent installed/configured. |
 | Running → Stopped | `env stop` | Stop container; writable layer preserved. |
@@ -466,7 +448,7 @@ Governs: Resource viewpoint. Addresses: DC-08.
 | Containers | One managed persistent container per environment | No disposable containers for normal execution. |
 | Images | Explicit supported set, pinned tags/digests | Host stores images; no arbitrary image strings in core. |
 | Host filesystem | Only explicitly authorized canonical paths | Never home, SSH, cloud creds, browser profiles, password stores. |
-| Network | Per-environment outbound rules; mechanism open (Q-01) | `-p` is inbound publishing, not outbound policy. |
+| Network | Podman default networking; no v1 rules or enforcement (ADR-0005) | `-p` is inbound publishing, not outbound policy; no isolation claim. |
 | Terminal | TTY forwarding for interactive sessions | Signal handling and stdio forwarding required. |
 | Secrets | None stored in config/logs | In-sandbox login only (ADR-0003); host credentials never copied or mounted. |
 
@@ -479,7 +461,7 @@ Governs: Resource viewpoint. Addresses: DC-08.
 | DR-003 | Interfaces + registries, no speculative adapters | Direct calls; monolithic wrapper | New adapters are additive; avoids wrapper architecture; small interfaces required. | DC-02, DC-03 | 4.3, 4.4 |
 | DR-004 | One persistent container per environment | Disposable per command; one shared container | Preserves state and isolates envs; immutable config changes need migration. | DC-05, DC-08 | 4.9, 4.10 |
 | DR-005 | Per-environment canonicalized mount authorization | Global allowlist; implicit cwd mount | Least privilege; prevents cross-env leakage and symlink bypass. | DC-06 | 4.8, OV-01 |
-| DR-006 | Network rules require real enforcement | Config-only allowlist | Config is not a boundary; mechanism is an open question (§8). | DC-06 | 4.10, OV-01 |
+| DR-006 | No network rules or enforcement in v1 | Config-only allowlist; firewall/proxy enforcement; isolated network | Config is not a boundary and `ports` management implies restrictions that do not exist; default Podman networking is documented instead (ADR-0005). | DC-06 | 4.5, 4.10, OV-01 |
 | DR-007 | Explicit supported base images with pinned tags | Arbitrary user image strings | Reproducible envs; distro-specific logic stays in adapter. v1 set/default in ADR-0002. | DC-04, DC-08 | 4.5 |
 | DR-008 | No plaintext secrets in config/logs | Store tokens for convenience | Prevents credential leakage; in-sandbox login only (ADR-0003). | DC-06 | 4.5, OV-01 |
 | DR-009 | Consent + tested migration for recreation | Silent recreate on config change | Protects installed state and user data; adds explicit UX step. | DC-05 | 4.9 |
@@ -500,9 +482,8 @@ Assumptions: Podman CLI remains available on target hosts; a single developer/us
 | --- | --- | --- |
 | CMP-01/02/03 CLI/core | Host, trusted | Validate config and arguments; no provider/agent specifics. |
 | CMP-05 Volumes | Restricted host data | Canonicalization, environment-specific authorization, no sensitive paths. |
-| CMP-06 Network | Restricted external access | Per-env rules, real enforcement, no inbound/outbound conflation. |
 | CMP-08 / Podman runtime | Privileged boundary | Label check, rootless preference, consent for destructive ops. |
-| Container + MCP services | Semi-trusted | No implicit host credentials; explicit network authorization. |
+| Container + MCP services | Semi-trusted | No implicit host credentials; default network access with no restriction claim (ADR-0005). |
 | Config directory | Sensitive | Validation, versioning, no secrets in files or logs. |
 
 ## 7. Traceability to requirements
@@ -511,22 +492,21 @@ Assumptions: Podman CLI remains available on target hosts; a single developer/us
 | --- | --- | --- | --- | --- |
 | R-01 | Modular core with agent/provider interfaces | CMP-02/03/07/08, IF-02, IF-03 | 4.2, 4.3 | U-04, U-05 |
 | R-02 | Persistent, reusable environments | ENT-02, sandbox state machine | 4.5, 4.9 | I-01, I-02, I-03, I-10 |
-| R-03 | Security by default, least privilege | OV-01, CMP-05/06, DR-005/006/008 | 4.5, 4.10 | U-07, U-08, U-09, I-07, I-08, I-09 |
+| R-03 | Security by default, least privilege | OV-01, CMP-05, DR-005/006/008, ADR-0005 | 4.5, 4.10 | U-07, U-08, I-07, I-08, I-11 |
 | R-04 | First-run wizard and explicit `init` | IF-01, CMP-01 | 4.7, 4.8 | U-10 |
-| R-05 | CLI commands for main/env/volumes/ports/version | IF-01 | 4.7 | U-10 |
+| R-05 | CLI commands for main/env/volumes/version | IF-01, ADR-0005 | 4.7 | U-10 |
 | R-06 | Global active env; `--env` override; selection rules | ENT-01, state machine §4.9 | 4.5, 4.9 | U-02, U-03 |
-| R-07 | SandboxProvider contract | IF-03 | 4.3, 4.7 | U-04 |
+| R-07 | SandboxProvider contract with state volume/mount configuration | IF-03, ADR-0005 | 4.3, 4.7 | U-04 |
 | R-08 | Podman adapter: CLI, labels, rootless, ownership | CMP-08, IF-05, OV-02 | 4.2, 4.10 | I-01…I-06, I-11 |
 | R-09 | Agent contract; OpenCode installed in sandbox | IF-02, CMP-07, ADR-0003 | 4.3, 4.8 | I-06 |
 | R-10 | Lifecycle flow; no disposable containers | §4.8 flow, §4.9 states | 4.8, 4.9 | I-01, I-02, I-03 |
 | R-11 | Container recreation consent/migration | DR-009, DR-012, ADR-0004, §4.9 | 4.5, 4.9, OV-02 | U-12, I-12, I-13 |
 | R-12 | Explicit mounts, canonicalization, per-env auth | CMP-05, ENT-03, IF-06 | 4.5, 4.8 | U-07, U-08, I-07, I-08 |
-| R-13 | Network rules, enforcement, MCP transports | CMP-06, ENT-04, IF-07, DR-006 | 4.5, 4.10 | U-09, I-09 |
-| R-14 | Versioned, validated config; no secrets | CMP-04, ENT-01/02/06 | 4.5 | U-01 |
+| R-14 | Versioned, validated config; no secrets | CMP-04, ENT-01/02/06, ADR-0005 | 4.5 | U-01 |
 | R-15 | `os/exec` argv, TTY, context, signals | IF-05, CMP-09, DR-002 | 4.8 | I-04, I-05 |
 | R-16 | Registries and compatibility checks | CMP-07/08, DR-003, DR-011 | 4.3, 4.4 | U-04, U-05 |
 | R-17 | Actionable errors; explicit behavior | IF-01, §4.8 failure paths | 4.7, 4.8 | U-10 |
-| R-18 | Test strategy: unit w/o Podman, gated integration | §10 | 10 | U-01…U-10, I-01…I-12 |
+| R-18 | Test strategy: unit w/o Podman, gated integration | §10, ADR-0005 | 10 | U-01…U-08, U-10…U-12, I-01…I-08, I-10…I-13 |
 | R-19 | Selectable base images | ENT-02, DR-007, ADR-0002 | 4.5 | U-06 |
 | R-20 | Podman-first runtime detection; Docker diagnostic only | CMP-01/08/10, IF-08 | 4.2, 4.7 | U-11 |
 | R-21 | State volume storage and package manifest | ENT-07, CMP-08, agent.StateEnv, agent.PackageInstaller | 4.5, 4.9, ADR-0004 | U-12, I-13 |
@@ -539,7 +519,7 @@ Each answered question moves into the affected section and is recorded as an ADR
 
 | ID | Question | Owner (role) | Needed before | Status |
 | --- | --- | --- | --- | --- |
-| Q-01 | Which outbound enforcement mechanism ships in v1, and what limitation is documented if filtering is incomplete? | Security reviewer | Phase 6 | Open — explicitly deferred; no enforcement claims or T-18 work before an ADR |
+| Q-01 | Which outbound enforcement mechanism ships in v1, and what limitation is documented if filtering is incomplete? | Project owner | Phase 6 | Answered — ADR-0005: no v1 rules, ports commands, or enforcement; default Podman networking documented |
 | Q-02 | Which container recreation/migration strategy is reliable enough to automate? | Design owner | Phases 3/5 | Answered — ADR-0004 |
 | Q-03 | Which base images are supported and which is the documented default? | Project owner | Phase 1 | Answered — ADR-0002 |
 | Q-04 | How does a user configure agent authentication inside an environment without copying host credentials? | Project owner | Phase 4 | Answered — ADR-0003 |
@@ -565,8 +545,7 @@ Unit tests — no Podman required:
 | U-06 | Base image identifier validation |
 | U-07 | Filesystem path canonicalization and symlink/traversal rejection |
 | U-08 | Mount authorization |
-| U-09 | Network policy validation |
-| U-10 | CLI argument parsing, including wizard paths |
+| U-10 | CLI argument parsing, including wizard paths; `ports` is not registered |
 | U-11 | Runtime detection: Podman preferred, Docker reported unsupported, no fallback |
 | U-12 | State volume config validation/migration, ownership, and consent plan |
 
@@ -582,7 +561,6 @@ Podman integration tests — separate and gated:
 | I-06 | Install an agent and verify persistence |
 | I-07 | Mount an authorized directory |
 | I-08 | Reject an unauthorized directory |
-| I-09 | Apply and verify network restrictions (real connectivity) |
 | I-10 | Stop/restart without losing persistent state |
 | I-11 | Prevent operations on unrelated containers |
 | I-12 | Handle recreation without silently losing data |
@@ -596,7 +574,7 @@ Podman integration tests — separate and gated:
 - [ ] OpenCode installed/configured inside the sandbox and preserved across runs. (I-06, I-10)
 - [ ] Agent tools, credentials, and user tools live on the per-environment state volume; recreation preserves them with consent. (U-12, I-13)
 - [ ] Explicit, canonicalized, environment-specific mounts; unauthorized dirs rejected with guidance. (U-07, U-08, I-07, I-08)
-- [ ] Per-environment network rules with documented, tested enforcement or explicit limitation. (U-09, I-09)
+- [ ] No network policy, port management, or outbound enforcement is advertised; Podman default networking is documented. (U-01, U-10, ADR-0005)
 - [ ] Validated, versioned config; actionable errors; no plaintext secrets. (U-01, code review)
 - [ ] Selectable supported base images with pinned tags. (U-06)
 - [ ] Podman is detected first; Docker is reported as unsupported and never used as a fallback. (U-11)
@@ -611,10 +589,9 @@ Podman integration tests — separate and gated:
 | --- | --- |
 | Agent | Tool that runs inside an environment (OpenCode in v1); owns install/config/launch details. |
 | Provider | Sandbox lifecycle implementation (Podman in v1). |
-| Environment | Persistent workspace binding agent, provider, image, mounts, network rules, sandbox id. |
+| Environment | Persistent workspace binding agent, provider, image, mounts, sandbox id. |
 | Active environment | Global default used when `--env` is absent. |
 | Mount authorization | Explicit, environment-specific permission to bind a canonical host path. |
-| Network rule | Authorized outbound destination for one environment; not itself enforcement. |
 | Overlay | Extra information (security, ownership) layered onto an existing view. |
 | ADR | Architecture decision record: context, options, decision, consequences for a lasting choice. |
 

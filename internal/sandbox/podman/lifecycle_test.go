@@ -105,9 +105,6 @@ func TestCreateBuildsLabelledPersistentContainer(t *testing.T) {
 		Image:  "debian:12-slim",
 		Labels: testLabels(),
 		Mounts: []sandbox.Mount{{Host: "/projects/api", Target: "/workspace/api", Mode: "rw"}},
-		NetworkRules: []sandbox.NetworkRule{
-			{Name: "mcp", Host: "host.containers.internal", Port: 3000, Protocol: "tcp"},
-		},
 	})
 	if err != nil {
 		t.Fatalf("create: %v", err)

@@ -33,11 +33,11 @@ Verified by U-02, I-01, I-02, I-03, I-10.
 
 ### R-03 — Security by default
 
-- WHEN no explicit authorization exists, THE SYSTEM SHALL deny host filesystem access, host credential access, and unrestricted network access.
+- WHEN no explicit authorization exists, THE SYSTEM SHALL deny host filesystem access and host credential access.
 - WHEN an operation touches a container, THE SYSTEM SHALL manage only containers positively identified as owned by Opodman Code.
 - WHEN a destructive operation is requested, THE SYSTEM SHALL require explicit user consent.
 
-Verified by U-07, U-08, U-09, I-07, I-08, I-09, I-11; reviewed against OV-01.
+Verified by U-07, U-08, I-07, I-08, I-11; v1 makes no network restriction claim (ADR-0005); reviewed against OV-01.
 
 ### R-04 — First-run setup
 
@@ -54,7 +54,7 @@ Verified by U-10, I-01.
 - WHEN a command is invoked without `--env`, THE SYSTEM SHALL use the globally active environment.
 - WHEN `--env` is supplied, THE SYSTEM SHALL use that environment for the command only.
 
-Verified by U-10.
+Verified by U-10; `ports` is not part of the v1 CLI (ADR-0005).
 
 ### R-06 — Active environment selection
 
@@ -68,10 +68,10 @@ Verified by U-02, U-03.
 
 ### R-07 — SandboxProvider contract
 
-- WHEN the core requests sandbox lifecycle work, THE SYSTEM SHALL expose create, start, stop, restart, remove, inspect, exec, shell, availability, and mount/network configuration through `SandboxProvider`.
+- WHEN the core requests sandbox lifecycle work, THE SYSTEM SHALL expose create, start, stop, restart, remove, inspect, exec, shell, availability, and state volume/mount configuration through `SandboxProvider`.
 - WHEN a provider cannot support an operation, THE SYSTEM SHALL report it explicitly rather than silently no-op.
 
-Verified by U-04.
+Verified by U-04; the contract has no network-rule field (ADR-0005).
 
 ### R-08 — Podman adapter and ownership
 
@@ -114,16 +114,6 @@ Verified by I-12 and I-13.
 
 Verified by U-07, U-08, I-07, I-08.
 
-### R-13 — Network policy
-
-- WHEN a user adds a rule, THE SYSTEM SHALL associate `{name, host, port, protocol}` with a single environment and support list/add/remove.
-- WHEN outbound access, inbound port publishing, and container-to-container traffic are handled, THE SYSTEM SHALL keep them distinct and SHALL NOT use `-p` as outbound control.
-- WHEN restrictions are advertised, THE SYSTEM SHALL enforce them with a real mechanism and verify them with connectivity tests.
-- WHEN full filtering is not implemented, THE SYSTEM SHALL document the limitation explicitly.
-- WHEN an MCP server uses STDIO, THE SYSTEM SHALL NOT require a network port rule; streamable HTTP and SSE SHALL require one.
-
-Verified by U-09, I-09; mechanism is open question Q-01.
-
 ### R-21 — State volume storage
 
 - WHEN an environment is created, THE SYSTEM SHALL allocate a labelled state volume mounted at `/state`.
@@ -134,11 +124,11 @@ Verified by U-12 and I-13; storage decision is recorded in ADR-0004.
 
 ### R-14 — Configuration and secrets
 
-- WHEN configuration is loaded or written, THE SYSTEM SHALL validate version, identifiers, required fields, paths, ports, rules, and duplicate ids.
+- WHEN configuration is loaded or written, THE SYSTEM SHALL validate version, identifiers, required fields, paths, mounts, state volume names, and duplicate ids.
 - WHEN configuration contains unknown fields, THE SYSTEM SHALL preserve them if discarding them could destroy future-version data.
 - WHEN secrets are handled, THE SYSTEM SHALL NOT store tokens/keys/passwords in plaintext config or expose them in logs.
 
-Verified by U-01 and code review.
+Verified by U-01 and code review; legacy `network` fields are preserved but ignored (ADR-0005).
 
 ### R-15 — Process execution
 
@@ -157,7 +147,7 @@ Verified by U-04, U-05.
 
 ### R-17 — Errors and explicit behavior
 
-- WHEN a precondition fails, THE SYSTEM SHALL emit an actionable error naming the failing dependency, environment, container, mount, or destination.
+- WHEN a precondition fails, THE SYSTEM SHALL emit an actionable error naming the failing dependency, environment, container, mount, or command.
 - WHEN ambiguity exists, THE SYSTEM SHALL ask or fail explicitly and SHALL NOT fall back to another environment, agent, or provider.
 
 Verified by U-10 and failure-path review in `SDD.md` §4.8.
@@ -165,9 +155,9 @@ Verified by U-10 and failure-path review in `SDD.md` §4.8.
 ### R-18 — Verification strategy
 
 - WHEN unit tests run, THE SYSTEM SHALL require no Podman installation.
-- WHEN Podman integration tests run, THE SYSTEM SHALL gate them separately and cover persistence, reuse, mounts, ownership, and real network restrictions.
+- WHEN Podman integration tests run, THE SYSTEM SHALL gate them separately and cover persistence, reuse, mounts, state volumes, and ownership.
 
-Verified by U-01…U-12 and I-01…I-13.
+Verified by U-01…U-08, U-10…U-12 and I-01…I-08, I-10…I-13; no network restriction test is claimed (ADR-0005).
 
 ### R-19 — Selectable base images
 
