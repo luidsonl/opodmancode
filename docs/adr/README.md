@@ -35,6 +35,16 @@ Requirements / design elements / tests affected.
 | --- | --- | --- | --- |
 | [ADR-0001](0001-adapter-declared-compatibility.md) | Adapter-declared compatibility | Q-05 | Accepted |
 | [ADR-0002](0002-v1-base-images.md) | v1 base images | Q-03 | Accepted |
-| [ADR-0003](0003-in-sandbox-auth.md) | In-sandbox OpenCode authentication | Q-04 | Accepted |
-| [ADR-0004](0004-state-volumes-and-recreation.md) | State volumes and consent-gated recreation | Q-02 | Accepted |
+| [ADR-0003](0003-in-sandbox-auth.md) | In-sandbox OpenCode authentication principle | Q-04 | Superseded by ADR-0009 (CLI mechanism only) |
+| [ADR-0004](0004-state-volumes-and-recreation.md) | State volumes and consent-gated recreation | Q-02 | Superseded by ADR-0006 |
 | [ADR-0005](0005-no-network-policy-in-v1.md) | No network policy or enforcement in v1 | Q-01 | Accepted |
+| [ADR-0006](0006-directory-environments-no-state-volume.md) | Directory-scoped environments without a state volume | Q-02 | Accepted — supersedes ADR-0004 |
+| [ADR-0007](0007-global-config-defaults.md) | Global provider preference and creation defaults | Q-06 | Accepted |
+| [ADR-0008](0008-directory-inheritance-and-names.md) | Inherited directory environments, explicit defaults, and animal names | Q-07 (refines Q-02/Q-06) | Accepted |
+| [ADR-0009](0009-in-sandbox-auth-without-auth-command.md) | In-sandbox authentication without an `auth` command | Q-04 | Accepted — supersedes ADR-0003's CLI mechanism |
+
+Notes:
+
+- ADR-0003's in-sandbox authentication principle remains active; ADR-0009 supersedes only its removed `auth` CLI command. Login happens through the agent or `shell`/`exec`.
+- ADR-0004 is retained for history and is superseded by ADR-0006; no state-volume behavior is part of v1.
+
