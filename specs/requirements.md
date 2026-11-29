@@ -124,6 +124,14 @@ Verified by U-07, U-08, I-07, I-08.
 
 Verified by U-09, I-09; mechanism is open question Q-01.
 
+### R-21 — State volume storage
+
+- WHEN an environment is created, THE SYSTEM SHALL allocate a labelled state volume mounted at `/state`.
+- WHEN an agent or user tool is installed, THE SYSTEM SHALL store its binaries, configuration, credentials, caches, and tool prefixes on that volume and pass volume-backed `HOME`, `XDG_*`, and `PATH` to commands and shells.
+- WHEN a declarative package manifest is configured, THE SYSTEM SHALL apply it idempotently through the agent adapter after container recreation.
+
+Verified by U-12 and I-13; storage decision is recorded in ADR-0004.
+
 ### R-14 — Configuration and secrets
 
 - WHEN configuration is loaded or written, THE SYSTEM SHALL validate version, identifiers, required fields, paths, ports, rules, and duplicate ids.

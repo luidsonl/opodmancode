@@ -433,7 +433,7 @@ func TestCreateAttachesStateVolumeAtStatePath(t *testing.T) {
 		t.Fatalf("no create call in %v", runner.calls)
 	}
 	joined := strings.Join(createArgs, " ")
-	if !strings.Contains(joined, "--volume "+name+":/state:rw") {
+	if !strings.Contains(joined, "--volume "+name+":/state:rw,Z") {
 		t.Fatalf("create args %q do not attach state volume at /state", joined)
 	}
 	for _, call := range runner.calls {

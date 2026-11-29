@@ -79,7 +79,9 @@ func (a Adapter) Create(ctx context.Context, config sandbox.Config) (sandbox.San
 		args = append(args, "--volume", mount.Host+":"+mount.Target+":"+mount.Mode)
 	}
 	if config.StateVolume != "" {
-		args = append(args, "--volume", config.StateVolume+":"+stateMountPath+":"+sandboxMountReadWrite)
+		// Private relabelling keeps state readable after a container is
+		// recreated with a different SELinux MCS label.
+		args = append(args, "--volume", config.StateVolume+":"+stateMountPath+":"+sandboxMountReadWrite+",Z")
 	}
 	// Network rules remain per-environment policy records. Podman -p is
 	// inbound publishing and is deliberately not used as outbound control.

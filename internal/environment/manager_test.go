@@ -126,6 +126,14 @@ type fakeAgent struct {
 	installs   int
 	configures int
 	versionOK  bool
+	packages   [][]string
+}
+
+func (*fakeAgent) Environment() []string { return []string{"HOME=/state/home"} }
+
+func (f *fakeAgent) EnsurePackages(_ context.Context, _ sandbox.Sandbox, packages []string) error {
+	f.packages = append(f.packages, append([]string(nil), packages...))
+	return nil
 }
 
 func (*fakeAgent) Name() string { return "opencode" }
@@ -319,6 +327,55 @@ func TestStopStartRestartRemovePreservePersistentSandbox(t *testing.T) {
 	}
 	if _, err := manager.Get("work"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("get after remove = %v, want ErrNotFound", err)
+	}
+}
+
+func TestPackageManifestIsAppliedByAgent(t *testing.T) {
+	manager, _, agentInstance := testManagerWithAgent(t)
+	cfg, err := manager.Create(context.Background(), "packages", "opencode", "podman", image.Debian)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	cfg.Packages = []string{"git", "jq"}
+	if err := manager.Store.Save(cfg); err != nil {
+		t.Fatalf("save manifest: %v", err)
+	}
+
+	if _, _, err := manager.EnsureRunning(context.Background(), "packages"); err != nil {
+		t.Fatalf("ensure running: %v", err)
+	}
+	if len(agentInstance.packages) != 1 {
+		t.Fatalf("package applications = %d, want 1", len(agentInstance.packages))
+	}
+	for _, want := range cfg.Packages {
+		found := false
+		for _, got := range agentInstance.packages[0] {
+			if got == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("package %q was not applied: %v", want, agentInstance.packages[0])
+		}
+	}
+}
+
+func TestAgentEnvDoesNotTouchSandbox(t *testing.T) {
+	manager, provider, _ := testManagerWithAgent(t)
+	if _, err := manager.Create(context.Background(), "env", "opencode", "podman", image.Debian); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	target := provider.sandboxes[ContainerName("env")]
+
+	values, err := manager.AgentEnv("env")
+	if err != nil {
+		t.Fatalf("agent env: %v", err)
+	}
+	if len(values) != 1 || values[0] != "HOME=/state/home" {
+		t.Fatalf("agent env = %v", values)
+	}
+	if target.starts != 0 || target.stops != 0 {
+		t.Fatalf("AgentEnv touched sandbox: %+v", target)
 	}
 }
 

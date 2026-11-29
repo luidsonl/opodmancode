@@ -302,6 +302,7 @@ Environment config:
     "container_name": "opodmancode-development"
   },
   "state_volume": "opodmancode-stable-environment-id-state",
+  "packages": ["git", "jq"],
   "mounts": [
     { "host": "/home/user/projects/api", "target": "/workspace/api", "mode": "rw" }
   ],
@@ -316,7 +317,7 @@ Environment config:
 
 Validation on load and before writes: unsupported agent/provider/image, missing fields, invalid paths/ports/rules, duplicate ids, version mismatches. Unknown fields are preserved when discarding them could destroy future-version data. Config is typed, versioned, and extensible with agent/provider-specific sections.
 
-**State volume (ENT-07, ADR-0004):** every environment owns a labelled named volume mounted at `/state`. Agent binaries, configuration, credentials, caches, and user-installed tools live there; `HOME`, `XDG_*`, tool prefixes, and `PATH` point at volume-backed paths. The container writable layer holds only the core image plus minimal bootstrap prerequisites. Immutable changes recreate the container with the same volume behind explicit consent.
+**State volume (ENT-07, ADR-0004):** every environment owns a labelled named volume mounted at `/state`. Agent binaries, configuration, credentials, caches, and user-installed tools live there; `HOME`, `XDG_*`, tool prefixes, and `PATH` point at volume-backed paths. The Podman adapter uses private relabelling (`:Z`) so state remains readable after recreation with a different SELinux MCS label. System packages from the declarative `packages` manifest are reapplied per container because they live in the image/writable layer, not on the volume. The container writable layer otherwise holds only the core image plus minimal bootstrap prerequisites. Immutable changes recreate the container with the same volume behind explicit consent.
 
 **Base images (ENT-02):** v1 supports `debian:12-slim` (default) and `alpine:3.20` (ADR-0002). Selection is a per-environment setting in setup and `env create --image alpine`. Keep an explicit supported set with pinned tags/digests; do not accept arbitrary image strings into core. Do not assume one libc, shell, or package manager: `apt`/`dpkg` and `apk`/musl handling belongs to the agent adapter. Changing an image follows §4.9 recreation rules.
 
@@ -524,6 +525,7 @@ Assumptions: Podman CLI remains available on target hosts; a single developer/us
 | R-18 | Test strategy: unit w/o Podman, gated integration | §10 | 10 | U-01…U-10, I-01…I-12 |
 | R-19 | Selectable base images | ENT-02, DR-007, ADR-0002 | 4.5 | U-06 |
 | R-20 | Podman-first runtime detection; Docker diagnostic only | CMP-01/08/10, IF-08 | 4.2, 4.7 | U-11 |
+| R-21 | State volume storage and package manifest | ENT-07, CMP-08, agent.StateEnv, agent.PackageInstaller | 4.5, 4.9, ADR-0004 | U-12, I-13 |
 
 Untraced design elements: none. Unallocated requirements: none.
 

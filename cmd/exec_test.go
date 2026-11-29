@@ -58,6 +58,28 @@ func TestShellForwardsForcedTTY(t *testing.T) {
 	}
 }
 
+func TestExecAndShellInheritAgentStateEnvironment(t *testing.T) {
+	factories, provider, agentInstance := envTestFactoriesWithAgent(t)
+	agentInstance.env = []string{"HOME=/state/home", "XDG_CACHE_HOME=/state/home/.cache"}
+	if _, err := executeEnv(t, factories, "env", "create", "development"); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	if _, err := executeExecution(t, factories, strings.NewReader(""), "exec", "development", "--", "true"); err != nil {
+		t.Fatalf("exec: %v", err)
+	}
+	if _, err := executeExecution(t, factories, strings.NewReader(""), "shell", "development", "--tty=true"); err != nil {
+		t.Fatalf("shell: %v", err)
+	}
+
+	target := provider.sandboxes[environmentContainerName("development")]
+	for _, got := range [][]string{target.execOptions[0].Env, target.shellOptions[0].Env} {
+		if len(got) != 2 || got[0] != "HOME=/state/home" || got[1] != "XDG_CACHE_HOME=/state/home/.cache" {
+			t.Fatalf("state env = %v", got)
+		}
+	}
+}
+
 func TestExecReturnsActionableProviderError(t *testing.T) {
 	factories, provider := envTestFactories(t)
 	provider.execErr = errors.New("permission denied")

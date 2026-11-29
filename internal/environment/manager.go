@@ -200,7 +200,39 @@ func (m *Manager) EnsureRunning(ctx context.Context, name string) (sandbox.Sandb
 	if err := ensureAgentReady(ctx, a, cfg, target); err != nil {
 		return nil, nil, fmt.Errorf("agent %s in environment %s is not ready: %w", cfg.Agent.Type, name, err)
 	}
+	if err := ensurePackages(ctx, a, cfg, target); err != nil {
+		return nil, nil, fmt.Errorf("agent %s in environment %s has an unusable package manifest: %w", cfg.Agent.Type, name, err)
+	}
 	return target, cfg, nil
+}
+
+func ensurePackages(ctx context.Context, a agent.Agent, cfg *Config, target sandbox.Sandbox) error {
+	if len(cfg.Packages) == 0 {
+		return nil
+	}
+	installer, ok := a.(agent.PackageInstaller)
+	if !ok {
+		return fmt.Errorf("agent %s does not support package manifests", cfg.Agent.Type)
+	}
+	return installer.EnsurePackages(ctx, target, append([]string(nil), cfg.Packages...))
+}
+
+// AgentEnv returns the agent's volume-backed environment variables. It never
+// touches a sandbox, so CLI commands can pass them to exec and shell sessions.
+func (m *Manager) AgentEnv(name string) ([]string, error) {
+	cfg, err := m.Store.Load(name)
+	if err != nil {
+		return nil, err
+	}
+	a, err := m.Agents.Resolve(cfg.Agent.Type)
+	if err != nil {
+		return nil, fmt.Errorf("resolve agent %s: %w", cfg.Agent.Type, err)
+	}
+	stateful, ok := a.(agent.StateEnv)
+	if !ok {
+		return nil, nil
+	}
+	return append([]string(nil), stateful.Environment()...), nil
 }
 
 func ensureAgentReady(ctx context.Context, a agent.Agent, cfg *Config, target sandbox.Sandbox) error {

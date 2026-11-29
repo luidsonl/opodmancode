@@ -48,6 +48,27 @@ func TestValidateRejectsForeignStateVolumeAndVersion(t *testing.T) {
 	}
 }
 
+func TestValidateAcceptsPackageManifestAndRejectsUnsafeNames(t *testing.T) {
+	cfg, err := New("development", "opencode", "podman", image.Debian)
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	cfg.Packages = []string{"git", "g++", "libssl-dev"}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("valid manifest: %v", err)
+	}
+	for _, invalid := range []string{"../etc", "git;rm", "-y", "git git"} {
+		cfg.Packages = []string{invalid}
+		if err := cfg.Validate(); err == nil {
+			t.Fatalf("package %q should be rejected", invalid)
+		}
+	}
+	cfg.Packages = []string{"git", "git"}
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "duplicate package") {
+		t.Fatalf("duplicate package error = %v", err)
+	}
+}
+
 func TestStoreMigratesVersion1AndPreservesUnknownFields(t *testing.T) {
 	dir := t.TempDir()
 	store := Store{Dir: dir}

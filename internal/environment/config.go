@@ -66,6 +66,7 @@ type Config struct {
 	Agent       AgentConfig     `json:"agent"`
 	Sandbox     SandboxConfig   `json:"sandbox"`
 	StateVolume string          `json:"state_volume"`
+	Packages    []string        `json:"packages,omitempty"`
 	Mounts      []sandbox.Mount `json:"mounts,omitempty"`
 	Network     NetworkConfig   `json:"network"`
 
@@ -166,6 +167,26 @@ func (c Config) Validate() error {
 	if err := image.Validate(c.Sandbox.Image); err != nil {
 		return err
 	}
+	seenPackages := make(map[string]bool, len(c.Packages))
+	for _, pkg := range c.Packages {
+		if err := config.ValidateName("package", pkg); err != nil {
+			return err
+		}
+		if strings.HasPrefix(pkg, "-") {
+			return fmt.Errorf("package %q must not start with a dash", pkg)
+		}
+		for _, r := range pkg {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+				(r >= '0' && r <= '9') || strings.ContainsRune("._+-", r) {
+				continue
+			}
+			return fmt.Errorf("package %q contains invalid characters", pkg)
+		}
+		if seenPackages[pkg] {
+			return fmt.Errorf("duplicate package %q", pkg)
+		}
+		seenPackages[pkg] = true
+	}
 	for _, mount := range c.Mounts {
 		if mount.Host == "" || !filepath.IsAbs(mount.Host) {
 			return fmt.Errorf("mount host must be an absolute path: %q", mount.Host)
@@ -232,7 +253,7 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 	c.unknown = make(map[string]json.RawMessage)
 	known := map[string]bool{
 		"version": true, "id": true, "name": true, "agent": true,
-		"sandbox": true, "state_volume": true, "mounts": true, "network": true,
+		"sandbox": true, "state_volume": true, "packages": true, "mounts": true, "network": true,
 	}
 	for key, value := range raw {
 		if !known[key] {

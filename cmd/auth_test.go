@@ -6,7 +6,8 @@ import (
 )
 
 func TestAuthPrintsGuidanceAndOpensShellWithoutCredentialInjection(t *testing.T) {
-	factories, provider, _ := envTestFactoriesWithAgent(t)
+	factories, provider, agentInstance := envTestFactoriesWithAgent(t)
+	agentInstance.env = []string{"HOME=/state/home"}
 	if _, err := executeEnv(t, factories, "env", "create", "development"); err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -33,8 +34,8 @@ func TestAuthPrintsGuidanceAndOpensShellWithoutCredentialInjection(t *testing.T)
 	if !options.TTY || options.Stdin != stdin || options.WorkingDir != "/workspace" {
 		t.Fatalf("shell options = %+v", options)
 	}
-	if len(options.Env) != 0 {
-		t.Fatalf("auth injected environment variables: %v", options.Env)
+	if len(options.Env) != 1 || options.Env[0] != "HOME=/state/home" {
+		t.Fatalf("auth shell did not inherit state env: %v", options.Env)
 	}
 	if len(target.commands) != 0 {
 		t.Fatalf("auth executed commands instead of handing off to a shell: %v", target.commands)

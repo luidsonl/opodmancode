@@ -43,8 +43,13 @@ func addAuthCommand(root *cobra.Command, factories envFactories) {
 			if err != nil {
 				return err
 			}
+			agentEnv, err := agentEnvironment(factories, cmd, name)
+			if err != nil {
+				return err
+			}
 			if err := target.Shell(cmd.Context(), sandbox.ShellOptions{
 				WorkingDir: "/workspace",
+				Env:        agentEnv,
 				TTY:        tty,
 				Stdin:      cmd.InOrStdin(),
 				Stdout:     cmd.OutOrStdout(),

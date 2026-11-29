@@ -49,6 +49,20 @@ type AuthGuide interface {
 	AuthInstructions() []string
 }
 
+// StateEnv is an optional capability for agents that keep their state on a
+// persistent volume. The returned variables must be passed to every command or
+// shell started for the environment so tools write to volume-backed paths.
+type StateEnv interface {
+	Environment() []string
+}
+
+// PackageInstaller is an optional capability for agents that can apply a
+// declarative package manifest inside a sandbox. Core never interprets package
+// names; the adapter owns distro-specific install commands.
+type PackageInstaller interface {
+	EnsurePackages(ctx context.Context, target sandbox.Sandbox, packages []string) error
+}
+
 // Agent installs, configures, and launches an agent inside a sandbox.
 type Agent interface {
 	Name() string

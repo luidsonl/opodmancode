@@ -39,7 +39,7 @@ Rules: one task at a time, in dependency order; add unit tests when behavior is 
 
 - [x] T-12 Implement in-sandbox OpenCode install, verification, configure, version, and launch. Refs R-09. **Done:** I-06 passes with a real persistent container; unit tests cover Debian/Alpine install steps, skip-if-present, configure, version, argv/stdio launch, manager ensure/launch, and CLI launch forms.
 - [x] T-13 Implement deliberate in-environment auth guidance/mechanism. Refs R-09. **Done:** ADR-0003 linked; `auth` prints adapter-owned instructions and opens an interactive shell; unit tests prove no credential injection and no host credential paths.
-- [ ] T-12A Store OpenCode binary, config, credentials, caches, and user tool prefixes on `/state`; keep only core image + bootstrap prerequisites in the container layer. Refs R-09, R-11, R-19. Depends on T-10A. **Done:** U-12 passes: volume-backed paths in install/configure/launch/auth, `HOME`/`XDG_*`/tool prefixes point at `/state`, no user tools written to the writable layer; gated I-13 proves tools and credentials survive recreation.
+- [x] T-12A Store OpenCode binary, config, credentials, caches, and user tool prefixes on `/state`; keep only core image + bootstrap prerequisites in the container layer. Refs R-09, R-11, R-19, R-21. Depends on T-10A. **Done:** U-12 passes in `internal/agent/opencode/opencode_test.go`, `internal/environment/manager_test.go`, and `cmd/exec_test.go`: volume-backed paths in install/configure/launch/auth, `HOME`/`XDG_*`/tool prefixes propagated to commands and shells, declarative package manifest applied idempotently per container; gated I-13 proves tools and config survive recreation.
 
 ## Phase 5 — Filesystem authorization (depends on Phase 3; T-00 for Q-02)
 

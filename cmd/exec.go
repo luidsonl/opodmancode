@@ -34,8 +34,13 @@ func addExecutionCommands(root *cobra.Command, factories envFactories) {
 			if err != nil {
 				return err
 			}
+			agentEnv, err := agentEnvironment(factories, cmd, name)
+			if err != nil {
+				return err
+			}
 			if err := target.Exec(cmd.Context(), command, sandbox.ExecOptions{
 				WorkingDir: "/workspace",
+				Env:        agentEnv,
 				TTY:        tty,
 				Stdin:      cmd.InOrStdin(),
 				Stdout:     cmd.OutOrStdout(),
@@ -65,8 +70,13 @@ func addExecutionCommands(root *cobra.Command, factories envFactories) {
 			if err != nil {
 				return err
 			}
+			agentEnv, err := agentEnvironment(factories, cmd, name)
+			if err != nil {
+				return err
+			}
 			if err := target.Shell(cmd.Context(), sandbox.ShellOptions{
 				WorkingDir: "/workspace",
+				Env:        agentEnv,
 				TTY:        tty,
 				Stdin:      cmd.InOrStdin(),
 				Stdout:     cmd.OutOrStdout(),
@@ -80,6 +90,18 @@ func addExecutionCommands(root *cobra.Command, factories envFactories) {
 	shellCmd.Flags().Bool("tty", false, "allocate an interactive TTY (auto-detected by default)")
 
 	root.AddCommand(execCmd, shellCmd)
+}
+
+func agentEnvironment(factories envFactories, cmd *cobra.Command, name string) ([]string, error) {
+	manager, err := factories.manager()
+	if err != nil {
+		return nil, err
+	}
+	values, err := manager.AgentEnv(name)
+	if err != nil {
+		return nil, fmt.Errorf("agent environment for environment %q: %w", name, err)
+	}
+	return values, nil
 }
 
 func ensureRunning(factories envFactories, cmd *cobra.Command, name string) (sandbox.Sandbox, *environment.Config, error) {

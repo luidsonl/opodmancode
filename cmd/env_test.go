@@ -18,6 +18,11 @@ import (
 
 type envFakeAgent struct {
 	launches []agent.LaunchOptions
+	env      []string
+}
+
+func (f *envFakeAgent) Environment() []string {
+	return append([]string(nil), f.env...)
 }
 
 func (*envFakeAgent) Name() string { return "opencode" }
