@@ -125,7 +125,7 @@ func TestCreateBuildsLabelledPersistentContainer(t *testing.T) {
 		"--label environment-id=env-1",
 		"--label environment-name=development",
 		"--label version=1",
-		"--volume /projects/api:/workspace/api:rw",
+		"--volume /projects/api:/workspace/api:rw,Z",
 		"debian:12-slim tail -f /dev/null",
 	} {
 		if !strings.Contains(joined, want) {

@@ -215,7 +215,7 @@ Governs: Logical viewpoint. Addresses: DC-02, DC-03.
 | `SandboxProvider` | Interface | Lifecycle, inspect, exec, shell, availability, owned state volumes | No Podman specifics in core. |
 | `Sandbox` | Interface | Handle passed to an agent; executes inside a sandbox | Provided by provider adapter. |
 | `Environment` | Entity | Binds id, name, agent, provider, image, mounts, rules, sandbox id, state | Not tied to language or project. |
-| `Mount` | Value | Canonical host path, container target, `ro`/`rw`, environment id | Explicit per-env authorization; no symlink/traversal/overlap; targets under `/workspace`, never `/state`. |
+| `Mount` | Value | Canonical host path, container target, `ro`/`rw`, environment id | Explicit per-env authorization; no symlink/traversal/overlap; targets under `/workspace`, never `/state`; attached at create with private SELinux relabelling. |
 | `NetworkRule` | Value | name, host, port, protocol, environment id | Outbound only; not enforcement by itself. |
 | `SandboxConfig` | Value | Image, labels, state volume, mounts, network | Immutable parts require recreation consent. |
 | `AgentConfig` / `LaunchOptions` | Value | Agent version/config and launch arguments | Adapter-owned fields. |
@@ -421,7 +421,7 @@ sequenceDiagram
   P-->>U: stdout/stderr/TTY
 ```
 
-Mount authorization subflow: resolve cwd → absolute canonical path (reject symlink components and parent traversal, require existing directories) → check authorization for the active environment → reuse existing mount or fail with `volumes add` guidance. Validation covers relative paths, symlinks, parent traversal, nonexistent paths, overlapping host paths, destination conflicts, the reserved `/state` target, and sensitive host locations (home itself, SSH, cloud credentials, browser profiles, password stores).
+Mount authorization subflow: resolve cwd → absolute canonical path (reject symlink components and parent traversal, require existing directories) → check authorization for the selected environment → reuse the stored mount target as the launch working directory, or fail with the exact `volumes add PATH` command (including `--env` for overrides) without creating or starting a sandbox. `volumes ls/add/rm` only edit per-environment policy; they never restart or recreate a container, so a mount added after creation takes effect on the next deliberate recreation (§4.9, T-16). Validation covers relative paths, symlinks, parent traversal, nonexistent paths, overlapping host paths, destination conflicts, the reserved `/state` target, and sensitive host locations (home itself, SSH, cloud credentials, browser profiles, password stores). The Podman provider attaches authorized directories with private SELinux relabelling (`:Z`) so they are readable inside the container without changing host ownership.
 
 Process execution rule: pass argv slices to `os/exec`; never build shell strings or use `sh -c`; forward stdin/stdout/stderr and TTY; use contexts; handle signals and termination; return meaningful errors.
 

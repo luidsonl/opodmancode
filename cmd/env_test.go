@@ -160,6 +160,7 @@ func executeEnv(t *testing.T, factories envFactories, args ...string) (string, e
 
 	root := newRootCmd("v-test", newAppFactories())
 	addEnvCommands(root, factories)
+	addVolumeCommands(root, factories)
 	var out bytes.Buffer
 	root.SetArgs(args)
 	root.SetOut(&out)
@@ -173,6 +174,7 @@ func executeExecution(t *testing.T, factories envFactories, input io.Reader, arg
 
 	root := newRootCmd("v-test", newAppFactories())
 	addEnvCommands(root, factories)
+	addVolumeCommands(root, factories)
 	addExecutionCommands(root, factories)
 	addLaunchCommand(root, factories)
 	addAuthCommand(root, factories)

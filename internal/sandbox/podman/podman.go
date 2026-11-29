@@ -76,11 +76,12 @@ func (a Adapter) Create(ctx context.Context, config sandbox.Config) (sandbox.San
 		if mount.Mode == "" {
 			mount.Mode = sandboxMountReadWrite
 		}
-		args = append(args, "--volume", mount.Host+":"+mount.Target+":"+mount.Mode)
+		// Private relabelling makes explicitly authorized host directories
+		// readable by the container on SELinux hosts without changing host
+		// ownership. The same option keeps state usable after recreation.
+		args = append(args, "--volume", mount.Host+":"+mount.Target+":"+mount.Mode+",Z")
 	}
 	if config.StateVolume != "" {
-		// Private relabelling keeps state readable after a container is
-		// recreated with a different SELinux MCS label.
 		args = append(args, "--volume", config.StateVolume+":"+stateMountPath+":"+sandboxMountReadWrite+",Z")
 	}
 	// Network rules remain per-environment policy records. Podman -p is

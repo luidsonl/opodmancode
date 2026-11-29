@@ -44,7 +44,7 @@ Rules: one task at a time, in dependency order; add unit tests when behavior is 
 ## Phase 5 — Filesystem authorization (depends on Phase 3; T-00 for Q-02)
 
 - [x] T-14 Implement canonicalization, symlink/traversal/overlap/conflict validation, and per-env mount authorization. Refs R-03, R-12. Depends on T-07A. **Done:** U-07 and U-08 pass in `internal/volumes/volumes_test.go` and `internal/environment/manager_test.go`: existing absolute directories are canonicalized, symlink/traversal/sensitive paths are rejected, host/target overlaps and reserved destinations fail, and authorizations are scoped to one environment.
-- [ ] T-15 Wire `volumes ls/add/rm` and cwd launch authorization guidance. Refs R-05, R-12. Depends on T-14. **Done:** I-07, I-08 pass; unauthorized dirs are not mounted.
+- [x] T-15 Wire `volumes ls/add/rm` and cwd launch authorization guidance. Refs R-05, R-12. Depends on T-14. **Done:** U-10 passes in `cmd/volumes_test.go` and `cmd/launch_test.go`: authorization is per-env, `.`/absolute launch paths are resolved against stored mounts, and unauthorized paths fail with `volumes add` guidance without starting a sandbox; gated I-07/I-08 pass in `internal/sandbox/podman/mount_integration_test.go` (`internal/sandbox/podman/lifecycle_test.go` covers `:Z` argv).
 - [ ] T-16 Implement consent-gated recreation that reattaches the state volume; enumerate preserved/lost data. Refs R-11, R-19. Depends on T-10A, T-12A, T-15. **Done:** ADR-0004 linked; U-12 and I-12/I-13 pass; declining leaves the container untouched.
 
 ## Phase 6 — Network restrictions (depends on Phase 3; T-00 for Q-01)
