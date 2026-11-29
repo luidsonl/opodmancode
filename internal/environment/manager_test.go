@@ -245,6 +245,34 @@ func TestVolumeAuthorizationIsPerEnvironment(t *testing.T) {
 	}
 }
 
+func TestPortAuthorizationsArePerEnvironment(t *testing.T) {
+	manager, _ := testManager(t)
+	for _, name := range []string{"first", "second"} {
+		if _, err := manager.Create(context.Background(), name, "opencode", "podman", image.Debian); err != nil {
+			t.Fatalf("create %s: %v", name, err)
+		}
+	}
+	rule := sandbox.NetworkRule{Name: "mcp", Host: "host.containers.internal", Port: 3000, Protocol: "tcp"}
+	if err := manager.AddPort("first", rule); err != nil {
+		t.Fatalf("add port: %v", err)
+	}
+	first, err := manager.Ports("first")
+	if err != nil || len(first) != 1 || first[0] != rule {
+		t.Fatalf("first ports = %v, %v", first, err)
+	}
+	second, err := manager.Ports("second")
+	if err != nil || len(second) != 0 {
+		t.Fatalf("second ports = %v, %v", second, err)
+	}
+	if err := manager.RemovePort("first", "mcp"); err != nil {
+		t.Fatalf("remove port: %v", err)
+	}
+	first, err = manager.Ports("first")
+	if err != nil || len(first) != 0 {
+		t.Fatalf("ports after revoke = %v, %v", first, err)
+	}
+}
+
 func TestRecreateRequiresConsentAndReattachesStateVolume(t *testing.T) {
 	ctx := context.Background()
 	manager, provider, _ := testManagerWithAgent(t)

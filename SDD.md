@@ -319,6 +319,8 @@ Validation on load and before writes: unsupported agent/provider/image, missing 
 
 **State volume (ENT-07, ADR-0004):** every environment owns a labelled named volume mounted at `/state`. Agent binaries, configuration, credentials, caches, and user-installed tools live there; `HOME`, `XDG_*`, tool prefixes, and `PATH` point at volume-backed paths. The Podman adapter uses private relabelling (`:Z`) so state remains readable after recreation with a different SELinux MCS label. System packages from the declarative `packages` manifest are reapplied per container because they live in the image/writable layer, not on the volume. The container writable layer otherwise holds only the core image plus minimal bootstrap prerequisites. Immutable changes recreate the container with the same volume behind explicit consent.
 
+**Network rules (ENT-04, CMP-06, Q-01 open):** `internal/network` validates `{name, host, port, protocol}` rules (simple names, safe hosts, valid port/protocol, unique names and destinations). `ports ls/add/rm` stores per-environment declarative policy and states explicitly that no enforcement is active. Podman `-p` remains inbound publishing and is never used as outbound control. Enforcement and MCP transport handling stay blocked on an ADR for Q-01 (T-18).
+
 **Base images (ENT-02):** v1 supports `debian:12-slim` (default) and `alpine:3.20` (ADR-0002). Selection is a per-environment setting in setup and `env create --image alpine`. Keep an explicit supported set with pinned tags/digests; do not accept arbitrary image strings into core. Do not assume one libc, shell, or package manager: `apt`/`dpkg` and `apk`/musl handling belongs to the agent adapter. Changing an image follows §4.9 recreation rules.
 
 ### 4.6 Patterns use view

@@ -15,6 +15,7 @@ import (
 
 	"opodmancode/internal/config"
 	"opodmancode/internal/image"
+	"opodmancode/internal/network"
 	"opodmancode/internal/sandbox"
 	"opodmancode/internal/volumes"
 )
@@ -196,21 +197,7 @@ func (c Config) Validate() error {
 	default:
 		return fmt.Errorf("unsupported network policy %q", c.Network.Policy)
 	}
-	for _, rule := range c.Network.Services {
-		if config.ValidateName("network service", rule.Name) != nil {
-			return fmt.Errorf("invalid network service name %q", rule.Name)
-		}
-		if rule.Host == "" {
-			return errors.New("network service host is required")
-		}
-		if rule.Port < 1 || rule.Port > 65535 {
-			return fmt.Errorf("invalid network service port %d", rule.Port)
-		}
-		if rule.Protocol != "tcp" && rule.Protocol != "udp" {
-			return fmt.Errorf("unsupported network protocol %q", rule.Protocol)
-		}
-	}
-	return nil
+	return network.ValidateRules(c.Network.Services)
 }
 
 // UnknownFields returns preserved fields from a future config version.

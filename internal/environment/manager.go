@@ -10,6 +10,7 @@ import (
 	"opodmancode/internal/agent"
 	"opodmancode/internal/app"
 	"opodmancode/internal/image"
+	"opodmancode/internal/network"
 	"opodmancode/internal/registry"
 	"opodmancode/internal/sandbox"
 	"opodmancode/internal/volumes"
@@ -160,6 +161,44 @@ func (m *Manager) ResolveMount(name, hostPath string) (sandbox.Mount, error) {
 		return sandbox.Mount{}, err
 	}
 	return volumes.Resolve(cfg.Mounts, hostPath)
+}
+
+// Ports returns the destination rules authorized for an environment. Rules are
+// declarative policy until Q-01 is resolved; they are not enforcement.
+func (m *Manager) Ports(name string) ([]sandbox.NetworkRule, error) {
+	cfg, err := m.Store.Load(name)
+	if err != nil {
+		return nil, err
+	}
+	return append([]sandbox.NetworkRule(nil), cfg.Network.Services...), nil
+}
+
+// AddPort validates and stores one destination rule for an environment.
+func (m *Manager) AddPort(name string, rule sandbox.NetworkRule) error {
+	cfg, err := m.Store.Load(name)
+	if err != nil {
+		return err
+	}
+	rules, err := network.Add(cfg.Network.Services, rule)
+	if err != nil {
+		return err
+	}
+	cfg.Network.Services = rules
+	return m.Store.Save(cfg)
+}
+
+// RemovePort revokes one destination rule by name.
+func (m *Manager) RemovePort(name, ruleName string) error {
+	cfg, err := m.Store.Load(name)
+	if err != nil {
+		return err
+	}
+	rules, err := network.Remove(cfg.Network.Services, ruleName)
+	if err != nil {
+		return err
+	}
+	cfg.Network.Services = rules
+	return m.Store.Save(cfg)
 }
 
 // RecreatePlan describes the immutable changes that recreation would apply and

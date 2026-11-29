@@ -49,7 +49,7 @@ Rules: one task at a time, in dependency order; add unit tests when behavior is 
 
 ## Phase 6 — Network restrictions (depends on Phase 3; T-00 for Q-01)
 
-- [ ] T-17 Implement per-environment rule model, validation, and `ports ls/add/rm`. Refs R-13. **Done:** U-09 passes.
+- [x] T-17 Implement per-environment rule model, validation, and `ports ls/add/rm`. Refs R-13. **Done:** U-09 passes in `internal/network/network_test.go`, `internal/environment/manager_test.go`, and `cmd/ports_test.go`: rules validate safe names/hosts/ports/protocols and reject duplicates, authorizations are per-env and revocable, and CLI output states that policy is not enforcement (Q-01 remains open).
 - [ ] T-18 Implement chosen outbound enforcement mechanism and MCP transport handling. Refs R-03, R-13. **Done:** Q-01 ADR linked; I-09 proves restrictions; limitations documented.
 
 ## Phase 7 — Hardening and documentation (depends on Phases 1–6)
