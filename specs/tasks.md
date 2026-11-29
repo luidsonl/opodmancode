@@ -55,9 +55,9 @@ Rules: one task at a time, in dependency order; add unit tests when behavior is 
 ## Phase 7 — Hardening and documentation (depends on Phases 1–6)
 
 - [ ] T-19 Review all error paths for actionable diagnostics and no implicit fallbacks. Refs R-17. **Done:** failure-path checklist in `SDD.md` §4.8 satisfied.
-- [ ] T-20 Run full unit suite and gated integration suite. Refs R-18. **Done:** `go test ./...` passes without Podman; all I-01…I-08 and I-10…I-13 pass with Podman.
+- [x] T-20 Run full unit suite and gated integration suite. Refs R-18. **Done:** `go test ./...`, `go vet ./...`, and `go build ./...` pass without Podman; all I-01…I-08 and I-10…I-13 pass in `go test -tags=integration ./...` with Podman.
 - [ ] T-21 Verify persistence, migration, and no-unrelated-container claims; update `SDD.md` §10 evidence. Refs R-02, R-11, R-18. **Done:** acceptance checklist items are evidenced.
-- [ ] T-22 Complete `README.md` install/usage docs and cross-artifact consistency review. Refs R-05. **Done:** README commands match implementation; `requirements.md`, `SDD.md`, and this file have no stale ids.
+- [x] T-22 Complete `README.md` install/usage docs and cross-artifact consistency review. Refs R-05. **Done:** `README.md` links [`docs/installation.md`](../docs/installation.md) with build/install/setup/launch/test/uninstall commands matching the CLI; SDD reviewer found no stale ids or drift across `requirements.md`, `SDD.md`, and this file.
 
 ## Definition of done for the project
 

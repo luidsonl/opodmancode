@@ -13,7 +13,31 @@ A modular Go CLI for managing persistent, isolated development environments in w
 | Design | How it will be built | [`SDD.md`](SDD.md) |
 | Tasks | In what order, with done conditions | [`specs/tasks.md`](specs/tasks.md) |
 | Decisions | Why lasting choices were made | [`docs/adr/README.md`](docs/adr/README.md) |
+| Installation | Build, install, first environment, and testing instructions | [`docs/installation.md`](docs/installation.md) |
 | OpenCode harness | Default agent, commands, permission guards | [`opencode.json`](opencode.json), [`.opencode/`](.opencode/) |
+
+## Install
+
+Requirements: Go 1.26.10+, Podman, and one supported image (`debian:12-slim` default or `alpine:3.20`).
+
+```sh
+go build -o opodmancode .
+mkdir -p "$HOME/.local/bin"
+install -m 0755 opodmancode "$HOME/.local/bin/opodmancode"
+opodmancode init
+```
+
+Make sure `$HOME/.local/bin` is in your PATH. Then create and launch an environment:
+
+```sh
+mkdir -p "$HOME/projects/myapp"
+opodmancode env create development
+opodmancode env use development
+opodmancode volumes add "$HOME/projects/myapp"
+opodmancode "$HOME/projects/myapp"
+```
+
+See [`docs/installation.md`](docs/installation.md) for the full install, testing, troubleshooting, and uninstall guide.
 
 ## What v1 will provide
 
