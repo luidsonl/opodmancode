@@ -34,10 +34,11 @@ mkdir -p "$HOME/projects/myapp"
 opodmancode env create development
 opodmancode env use development
 opodmancode volumes add "$HOME/projects/myapp"
+opodmancode env recreate development --yes
 opodmancode "$HOME/projects/myapp"
 ```
 
-See [`docs/installation.md`](docs/installation.md) for the full install, testing, troubleshooting, and uninstall guide.
+The `env recreate --yes` step applies the newly authorized mount to the container created by `env create`. See [`docs/installation.md`](docs/installation.md) for the full install, testing, troubleshooting, and uninstall guide.
 
 ## What v1 will provide
 

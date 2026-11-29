@@ -103,6 +103,15 @@ opodmancode volumes add "$HOME/projects/myapp"
 opodmancode volumes ls
 ```
 
+Mounts are immutable container settings. Because `env create` already created the container, apply the new authorization with a consent-gated recreation:
+
+```sh
+opodmancode env recreate development
+opodmancode env recreate development --yes
+```
+
+The first command prints the plan and changes nothing; the second replaces only the owned container and reuses the same `/state` volume.
+
 Launch OpenCode in that directory:
 
 ```sh
@@ -149,7 +158,7 @@ opodmancode env recreate development --image alpine:3.20
 opodmancode env recreate development --image alpine:3.20 --yes
 ```
 
-The first command prints what is preserved (`/state` and host bind data) and what is lost (writable-layer data outside `/state`). Nothing changes until `--yes` is supplied.
+Omit `--image` to apply only newly authorized mounts while keeping the current image. The first command prints what is preserved (`/state` and host bind data) and what is lost (writable-layer data outside `/state`). Nothing changes until `--yes` is supplied.
 
 To remove an environment and its managed container/state volume:
 
@@ -218,7 +227,7 @@ Opodman Code never removes unrelated Podman containers or volumes.
 
 - **`runtime check` fails** — install/start Podman and rerun `podman info`.
 - **`unsupported base image`** — pull one of `debian:12-slim` or `alpine:3.20`; arbitrary images are rejected.
-- **`directory is not authorized`** — run the printed `opodmancode volumes add PATH` command for the same environment.
+- **`directory is not authorized`** — run the printed `opodmancode volumes add PATH` command for the same environment, then `opodmancode env recreate NAME --yes` to apply the mount to an existing container.
 - **OpenCode install fails** — check container network access and rerun launch; the installer runs inside the sandbox.
 - **Permission denied on a mount** — the Podman adapter uses private SELinux relabelling (`:Z`); check that Podman/SELinux is healthy on your host.
 - **No active environment** — run `opodmancode env use NAME` or pass `--env NAME`.
