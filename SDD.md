@@ -359,6 +359,7 @@ opodmancode version
 
 opodmancode env ls | create NAME | start NAME | stop NAME | restart NAME \
   | inspect NAME | rm NAME | use NAME | current
+opodmancode env recreate NAME [--image alpine] --yes
 opodmancode env create development --agent opencode --provider podman --image alpine
 
 opodmancode volumes ls [--env development]
@@ -384,6 +385,7 @@ Governs: Interaction viewpoint. Addresses: DC-05.
 | Select environment | `env use NAME` | Missing env → clear error; no sandbox state change. |
 | Authenticate agent | `auth [NAME]` | Missing env → clear error; guidance is adapter-owned and no host credential is copied, mounted, or injected (ADR-0003). |
 | Authorize mount | `volumes add` | Symlink/traversal/overlap/destination conflict → reject. |
+| Recreate sandbox | `env recreate NAME [--image IMAGE]` | Without `--yes`, print the plan (image, mounts, preserved `/state` + host bind data, lost writable-layer data) and leave the container untouched; with `--yes`, remove only the owned container and create it again with the same state volume. |
 | Authorize destination | `ports add` | Invalid rule or unsupported combination → reject. |
 | First-run setup | first invocation / `init` | Missing Podman → installation guidance; no host install. |
 
@@ -450,7 +452,7 @@ stateDiagram-v2
 
 Active environment selection is a separate state machine: `None → Selected` requires an existing env; `Selected → Other` via `env use` must not create/start/stop/restart sandboxes; removing the active env requires choosing another or explicitly clearing it; a stale active env is an error. `--env` is a per-command override and never mutates this state. No automatic switching or fallback.
 
-Persistence: installed packages, agent installation/config, user tools, environment modifications, and writable container layer survive stop/start. Mounts, base image, and other immutable settings cannot change in place. Per ADR-0004, recreation requires explicit consent and reattaches the environment's labelled state volume at `/state`; `/state` and host bind data are preserved, while writable-layer data outside `/state` is listed as lost. Bootstrap prerequisites are recreated with the image. Never claim state preservation without a passing test.
+Persistence: installed packages, agent installation/config, user tools, environment modifications, and writable container layer survive stop/start. Mounts, base image, and other immutable settings cannot change in place; `env recreate` is the single deliberate path for them. Per ADR-0004, recreation requires explicit `--yes` consent after showing a plan that reattaches the environment's labelled state volume at `/state`; `/state` and host bind data are preserved, while writable-layer data outside `/state` (including undeclared system packages) is listed as lost. Bootstrap prerequisites are recreated with the image. Declining or merely planning leaves the existing container running or stopped exactly as it was. Never claim state preservation without a passing test.
 
 ### 4.10 Resource view
 

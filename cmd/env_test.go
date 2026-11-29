@@ -87,6 +87,7 @@ func (f *envFakeSandbox) Shell(_ context.Context, options sandbox.ShellOptions) 
 type envFakeProvider struct {
 	sandboxes map[string]*envFakeSandbox
 	execErr   error
+	removes   []string
 }
 
 func (p *envFakeProvider) Name() string { return "podman" }
@@ -112,6 +113,7 @@ func (p *envFakeProvider) Remove(_ context.Context, id string) error {
 		return fmt.Errorf("%w: %s", sandbox.ErrNotFound, id)
 	}
 	delete(p.sandboxes, id)
+	p.removes = append(p.removes, id)
 	return nil
 }
 
@@ -225,6 +227,38 @@ func TestEnvLifecycleCommands(t *testing.T) {
 	}
 	if !strings.Contains(out, `"name": "development"`) || !strings.Contains(out, "sandbox_status: running") {
 		t.Fatalf("inspect output = %s", out)
+	}
+}
+
+func TestEnvRecreateRequiresConsentAndAppliesImageChange(t *testing.T) {
+	factories, provider := envTestFactories(t)
+	if _, err := executeEnv(t, factories, "env", "create", "development"); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	out, err := executeEnv(t, factories, "env", "recreate", "development", "--image", "alpine:3.20")
+	if err != nil {
+		t.Fatalf("recreate plan: %v\n%s", err, out)
+	}
+	for _, want := range []string{"/state", "preserved", "lost", "--yes", "alpine:3.20"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("plan output %q does not contain %q", out, want)
+		}
+	}
+	if len(provider.removes) != 0 {
+		t.Fatal("sandbox was removed without consent")
+	}
+
+	out, err = executeEnv(t, factories, "env", "recreate", "development", "--image", "alpine:3.20", "--yes")
+	if err != nil {
+		t.Fatalf("recreate: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "recreated development") || len(provider.removes) != 1 {
+		t.Fatalf("recreate output = %q, removals = %v", out, provider.removes)
+	}
+	out, err = executeEnv(t, factories, "env", "inspect", "development")
+	if err != nil || !strings.Contains(out, "alpine:3.20") {
+		t.Fatalf("inspect after recreate = %q, %v", out, err)
 	}
 }
 

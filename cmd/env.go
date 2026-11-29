@@ -122,6 +122,40 @@ func addEnvCommands(root *cobra.Command, factories envFactories) {
 		return m.Restart(ctx, name)
 	}))
 
+	var recreateImage string
+	var recreateYes bool
+	recreateCmd := &cobra.Command{
+		Use:   "recreate [NAME]",
+		Short: "Recreate the sandbox with current immutable settings",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name, err := resolveEnvironmentName(factories, cmd, args)
+			if err != nil {
+				return activeEnvironmentError(err)
+			}
+			manager, err := factories.manager()
+			if err != nil {
+				return err
+			}
+			plan, err := manager.Recreate(cmd.Context(), name, recreateImage, recreateYes)
+			if err != nil {
+				return err
+			}
+			if !recreateYes {
+				if _, err := fmt.Fprint(cmd.OutOrStdout(), plan.Summary()); err != nil {
+					return err
+				}
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), "rerun with --yes to confirm recreation and writable-layer loss")
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "recreated %s\n", name)
+			return err
+		},
+	}
+	recreateCmd.Flags().StringVar(&recreateImage, "image", "", "supported base image for the recreated sandbox")
+	recreateCmd.Flags().BoolVar(&recreateYes, "yes", false, "confirm recreation and writable-layer loss")
+	envCmd.AddCommand(recreateCmd)
+
 	envCmd.AddCommand(&cobra.Command{
 		Use:   "inspect [NAME]",
 		Short: "Inspect an environment and its sandbox",

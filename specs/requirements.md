@@ -102,7 +102,7 @@ Verified by I-01, I-02, I-03.
 - WHEN state preservation is claimed after recreation, THE SYSTEM SHALL prove it with a passing migration test.
 - WHEN a destructive operation is declined by the user, THE SYSTEM SHALL leave the existing container and its state untouched.
 
-Verified by I-12.
+Verified by I-12 and I-13.
 
 ### R-12 — Mount authorization
 

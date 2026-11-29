@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"opodmancode/internal/agent"
 	"opodmancode/internal/app"
@@ -159,6 +160,129 @@ func (m *Manager) ResolveMount(name, hostPath string) (sandbox.Mount, error) {
 		return sandbox.Mount{}, err
 	}
 	return volumes.Resolve(cfg.Mounts, hostPath)
+}
+
+// RecreatePlan describes the immutable changes that recreation would apply and
+// the data it preserves or loses. It is returned before any sandbox is touched.
+type RecreatePlan struct {
+	Name      string
+	ImageFrom string
+	ImageTo   string
+	Mounts    []sandbox.Mount
+	Preserved []string
+	Lost      []string
+}
+
+// Summary renders the consent message. Callers must show it before asking for
+// confirmation; declining leaves the existing container untouched.
+func (p RecreatePlan) Summary() string {
+	var out strings.Builder
+	fmt.Fprintf(&out, "recreation plan for environment %q:\n", p.Name)
+	fmt.Fprintf(&out, "  image: %s -> %s\n", p.ImageFrom, p.ImageTo)
+	if len(p.Mounts) == 0 {
+		out.WriteString("  mounts: none\n")
+	}
+	for _, mount := range p.Mounts {
+		fmt.Fprintf(&out, "  mount: %s -> %s (%s)\n", mount.Host, mount.Target, mount.Mode)
+	}
+	out.WriteString("  preserved: " + strings.Join(p.Preserved, "; ") + "\n")
+	out.WriteString("  lost: " + strings.Join(p.Lost, "; ") + "\n")
+	return out.String()
+}
+
+// PlanRecreate builds a recreation plan without resolving adapters, checking
+// the provider, or touching a sandbox.
+func (m *Manager) PlanRecreate(name, imageOverride string) (*RecreatePlan, *Config, error) {
+	cfg, err := m.Store.Load(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	desired := *cfg
+	desired.Mounts = append([]sandbox.Mount(nil), cfg.Mounts...)
+	desired.Packages = append([]string(nil), cfg.Packages...)
+	desired.Network.Services = append([]sandbox.NetworkRule(nil), cfg.Network.Services...)
+	if imageOverride != "" {
+		if err := image.Validate(imageOverride); err != nil {
+			return nil, nil, err
+		}
+		desired.Sandbox.Image = imageOverride
+	}
+	if err := desired.Validate(); err != nil {
+		return nil, nil, err
+	}
+	a, provider, err := m.resolveAdapters(desired.Agent.Type, desired.Sandbox.Provider)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := app.CheckCompatibility(a, provider, desired.Sandbox.Image); err != nil {
+		return nil, nil, err
+	}
+
+	plan := &RecreatePlan{
+		Name:      desired.Name,
+		ImageFrom: cfg.Sandbox.Image,
+		ImageTo:   desired.Sandbox.Image,
+		Mounts:    append([]sandbox.Mount(nil), desired.Mounts...),
+		Preserved: []string{
+			"/state: agent binaries, configuration, credentials, caches, and user-installed tools",
+			"authorized host bind mounts: data on the host path is unchanged",
+		},
+		Lost: []string{
+			"data written to the container writable layer outside /state",
+			"system packages outside the packages manifest; bootstrap prerequisites are reinstalled from the image",
+		},
+	}
+	return plan, &desired, nil
+}
+
+// Recreate applies a consent-gated change to immutable sandbox settings. With
+// consent false it only returns the plan; with consent true it removes only the
+// environment's owned container and creates a replacement with the same state
+// volume. The config is saved only after the replacement exists.
+func (m *Manager) Recreate(ctx context.Context, name, imageOverride string, consent bool) (*RecreatePlan, error) {
+	plan, desired, err := m.PlanRecreate(name, imageOverride)
+	if err != nil {
+		return nil, err
+	}
+	if !consent {
+		return plan, nil
+	}
+
+	_, provider, err := m.resolveAdapters(desired.Agent.Type, desired.Sandbox.Provider)
+	if err != nil {
+		return nil, err
+	}
+	if err := provider.CheckAvailability(ctx); err != nil {
+		return nil, fmt.Errorf("check %s availability: %w", provider.Name(), err)
+	}
+	if err := m.ensureStateVolume(ctx, provider, desired); err != nil {
+		return nil, err
+	}
+
+	existing, err := provider.Attach(ctx, desired.Sandbox.ContainerName)
+	if err == nil {
+		if err := provider.Remove(ctx, existing.ID()); err != nil {
+			return nil, fmt.Errorf("remove sandbox for %s: %w", name, err)
+		}
+	} else if !errors.Is(err, sandbox.ErrNotFound) {
+		return nil, fmt.Errorf("attach sandbox for %s: %w", name, err)
+	}
+
+	replacement, err := provider.Create(ctx, desired.SandboxConfig())
+	if err != nil {
+		return nil, fmt.Errorf("create recreated sandbox for %s: %w", name, err)
+	}
+	if err := m.Store.Save(desired); err != nil {
+		var rollback []error
+		if removeErr := provider.Remove(ctx, replacement.ID()); removeErr != nil {
+			rollback = append(rollback, fmt.Errorf("remove replacement container: %w", removeErr))
+		}
+		if len(rollback) != 0 {
+			return nil, fmt.Errorf("save environment %s: %v (rollback failed: %v)", name, err, rollback)
+		}
+		return nil, fmt.Errorf("save environment %s: %w", name, err)
+	}
+	return plan, nil
 }
 
 // List returns environments with best-effort sandbox status.

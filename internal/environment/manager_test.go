@@ -245,6 +245,78 @@ func TestVolumeAuthorizationIsPerEnvironment(t *testing.T) {
 	}
 }
 
+func TestRecreateRequiresConsentAndReattachesStateVolume(t *testing.T) {
+	ctx := context.Background()
+	manager, provider, _ := testManagerWithAgent(t)
+	cfg, err := manager.Create(ctx, "recreate", "opencode", "podman", image.Debian)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	original := provider.sandboxes[ContainerName("recreate")]
+	project := filepath.Join(t.TempDir(), "project")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatalf("mkdir project: %v", err)
+	}
+	if _, err := manager.AddVolume("recreate", project, "rw"); err != nil {
+		t.Fatalf("add volume: %v", err)
+	}
+
+	plan, err := manager.Recreate(ctx, "recreate", image.Alpine, false)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	summary := plan.Summary()
+	for _, want := range []string{"/state", "preserved", "lost", "writable layer", image.Debian, image.Alpine, project} {
+		if !strings.Contains(summary, want) {
+			t.Fatalf("consent plan %q does not contain %q", summary, want)
+		}
+	}
+	if provider.sandboxes[ContainerName("recreate")] != original || len(provider.removes) != 0 {
+		t.Fatal("planning recreation touched the sandbox")
+	}
+	stored, err := manager.Get("recreate")
+	if err != nil || stored.Sandbox.Image != image.Debian {
+		t.Fatalf("image changed without consent: %+v, %v", stored, err)
+	}
+
+	plan, err = manager.Recreate(ctx, "recreate", image.Alpine, true)
+	if err != nil {
+		t.Fatalf("recreate: %v", err)
+	}
+	if plan.ImageFrom != image.Debian || plan.ImageTo != image.Alpine {
+		t.Fatalf("plan images = %q -> %q", plan.ImageFrom, plan.ImageTo)
+	}
+	if len(provider.removes) != 1 || provider.removes[0] != original.ID() {
+		t.Fatalf("removals = %v, want only the original sandbox", provider.removes)
+	}
+	replacement := provider.sandboxes[ContainerName("recreate")]
+	if replacement == nil || replacement == original {
+		t.Fatalf("replacement sandbox = %+v", replacement)
+	}
+	if replacement.config.StateVolume != cfg.StateVolume {
+		t.Fatalf("state volume = %q, want %q", replacement.config.StateVolume, cfg.StateVolume)
+	}
+	if replacement.config.Image != image.Alpine {
+		t.Fatalf("recreated image = %q, want %q", replacement.config.Image, image.Alpine)
+	}
+	foundMount := false
+	for _, mount := range replacement.config.Mounts {
+		if mount.Host == project && mount.Target == "/workspace/project" && mount.Mode == "rw" {
+			foundMount = true
+		}
+	}
+	if !foundMount {
+		t.Fatalf("recreated mounts = %v, want the authorized mount", replacement.config.Mounts)
+	}
+	if _, ok := provider.volumes[cfg.StateVolume]; !ok {
+		t.Fatal("state volume was not reattached")
+	}
+	stored, err = manager.Get("recreate")
+	if err != nil || stored.Sandbox.Image != image.Alpine {
+		t.Fatalf("saved config image = %q, %v", stored.Sandbox.Image, err)
+	}
+}
+
 func TestCreatePersistsConfigAndCreatesLabelledSandbox(t *testing.T) {
 	manager, provider := testManager(t)
 
