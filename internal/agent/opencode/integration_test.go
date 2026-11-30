@@ -1,4 +1,4 @@
-//go:build integration
+//go:build integration && !docker
 
 package opencode_test
 
@@ -24,12 +24,15 @@ func requirePodmanAndImage(t *testing.T) string {
 	if _, err := exec.LookPath("podman"); err != nil {
 		t.Skip("podman is not installed")
 	}
+	if out, err := exec.Command("podman", "info", "--format", "{{.Version.Version}}").CombinedOutput(); err != nil {
+		t.Skipf("podman is installed but not available: %v: %s", err, strings.TrimSpace(string(out)))
+	}
 	imageName := image.Debian
 	if override := os.Getenv("OPODMANCODE_TEST_IMAGE"); override != "" {
 		imageName = override
 	}
 	if err := exec.Command("podman", "image", "exists", imageName).Run(); err != nil {
-		t.Skipf("test image %s is not available: %v", imageName, err)
+		t.Fatalf("podman integration image %s is not available: %v; pull it or set OPODMANCODE_TEST_IMAGE", imageName, err)
 	}
 	return imageName
 }

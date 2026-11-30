@@ -88,6 +88,9 @@ func (o creationOptions) resolve(cmd *cobra.Command, defaults config.Defaults, i
 	if err := validateChoice("provider", providerName, []string{"podman", "docker"}); err != nil {
 		return environment.CreateOptions{}, err
 	}
+	if providerName != defaults.Provider {
+		return environment.CreateOptions{}, fmt.Errorf("provider %q does not match active provider %q; run `opodmancode config provider %s` to switch or omit --provider", providerName, defaults.Provider, providerName)
+	}
 	if err := image.Validate(imageName); err != nil {
 		return environment.CreateOptions{}, err
 	}

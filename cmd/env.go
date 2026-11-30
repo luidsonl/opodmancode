@@ -31,7 +31,7 @@ func addEnvCommands(root *cobra.Command, factories envFactories) {
 			if err != nil {
 				return err
 			}
-			global, _, err := loadGlobalConfig(factories)
+			global, _, manager, err := loadGlobalConfigAndManager(factories)
 			if err != nil {
 				return err
 			}
@@ -40,10 +40,6 @@ func addEnvCommands(root *cobra.Command, factories envFactories) {
 				return err
 			}
 			options.Directory = dir
-			manager, err := factories.manager()
-			if err != nil {
-				return err
-			}
 			cfg, err := manager.Create(cmd.Context(), options)
 			if err != nil {
 				return err
@@ -59,10 +55,10 @@ func addEnvCommands(root *cobra.Command, factories envFactories) {
 	envCmd.AddCommand(&cobra.Command{
 		Use:     "ls [PATH]",
 		Aliases: []string{"list"},
-		Short:   "List all environments or those covering a directory",
+		Short:   "List active-provider environments or those covering a directory",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			manager, err := factories.manager()
+			global, _, manager, err := loadGlobalConfigAndManager(factories)
 			if err != nil {
 				return err
 			}
@@ -91,11 +87,7 @@ func addEnvCommands(root *cobra.Command, factories envFactories) {
 			var selectionErr error
 			var ambiguous *environment.AmbiguousError
 			if selectionDir != "" {
-				global, _, err := loadGlobalConfig(factories)
-				if err != nil {
-					return err
-				}
-				resolver := &environment.Resolver{Store: manager.Store}
+				resolver := &environment.Resolver{Store: manager.Store, ActiveProvider: manager.ActiveProvider}
 				selection, err := resolver.Resolve(environmentOverride(cmd), selectionDir, global)
 				switch {
 				case err == nil:
@@ -155,7 +147,7 @@ func addEnvCommands(root *cobra.Command, factories envFactories) {
 			if err != nil {
 				return err
 			}
-			manager, err := factories.manager()
+			global, _, manager, err := loadGlobalConfigAndManager(factories)
 			if err != nil {
 				return err
 			}
@@ -165,10 +157,6 @@ func addEnvCommands(root *cobra.Command, factories envFactories) {
 			}
 			if !cfg.Covers(dir) {
 				return fmt.Errorf("environment %q is rooted at %s and does not cover %s", cfg.Name, cfg.Directory, dir)
-			}
-			global, _, err := loadGlobalConfig(factories)
-			if err != nil {
-				return err
 			}
 			if err := global.SetDirectoryEnvironment(dir, cfg.Name); err != nil {
 				return err

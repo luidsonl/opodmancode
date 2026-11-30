@@ -17,21 +17,26 @@ import (
 	"opodmancode/internal/environment"
 	"opodmancode/internal/image"
 	"opodmancode/internal/registry"
+	"opodmancode/internal/runtime"
 	"opodmancode/internal/sandbox"
 )
 
 type cmdFakeSandbox struct {
-	id       string
-	config   sandbox.Config
-	status   sandbox.Status
-	shells   []sandbox.ShellOptions
-	starts   int
-	stops    int
-	restarts int
+	id         string
+	config     sandbox.Config
+	status     sandbox.Status
+	shells     []sandbox.ShellOptions
+	starts     int
+	stops      int
+	restarts   int
+	inspectErr error
 }
 
 func (f *cmdFakeSandbox) ID() string { return f.id }
 func (f *cmdFakeSandbox) Inspect(context.Context) (sandbox.Info, error) {
+	if f.inspectErr != nil {
+		return sandbox.Info{}, f.inspectErr
+	}
 	return sandbox.Info{ID: f.id, Name: f.config.Name, Status: f.status, Labels: f.config.Labels}, nil
 }
 func (f *cmdFakeSandbox) Start(context.Context) error {
@@ -57,11 +62,12 @@ func (f *cmdFakeSandbox) Shell(_ context.Context, options sandbox.ShellOptions) 
 }
 
 type cmdFakeProvider struct {
+	name      string
 	sandboxes map[string]*cmdFakeSandbox
 	creates   int
 }
 
-func (p *cmdFakeProvider) Name() string { return "podman" }
+func (p *cmdFakeProvider) Name() string { return p.name }
 func (p *cmdFakeProvider) Capabilities() sandbox.Capabilities {
 	return sandbox.Capabilities{Agents: []string{"opencode"}, Images: image.Supported()}
 }
@@ -97,7 +103,7 @@ type cmdFakeAgent struct {
 func (*cmdFakeAgent) Environment() []string { return []string{"HOME=/root"} }
 func (*cmdFakeAgent) Name() string          { return "opencode" }
 func (*cmdFakeAgent) Capabilities() agent.Capabilities {
-	return agent.Capabilities{Providers: []string{"podman"}, Images: image.Supported()}
+	return agent.Capabilities{Providers: []string{"podman", "docker"}, Images: image.Supported()}
 }
 func (*cmdFakeAgent) CheckAvailability(context.Context) error { return nil }
 func (*cmdFakeAgent) Install(context.Context, sandbox.Sandbox) error {
@@ -115,18 +121,27 @@ func (*cmdFakeAgent) Version(context.Context, sandbox.Sandbox) (string, error) {
 }
 
 type cmdTestDeps struct {
-	factories  envFactories
-	manager    *environment.Manager
-	provider   *cmdFakeProvider
-	agent      *cmdFakeAgent
-	configPath string
+	factories      envFactories
+	manager        *environment.Manager
+	provider       *cmdFakeProvider
+	dockerProvider *cmdFakeProvider
+	agent          *cmdFakeAgent
+	configPath     string
+}
+
+func cmdInstalledRuntimes() runtime.Report {
+	return runtime.Report{
+		Podman: runtime.Status{Name: runtime.Podman, Installed: true, Path: "/usr/bin/podman"},
+		Docker: runtime.Status{Name: runtime.Docker, Installed: true, Path: "/usr/bin/docker"},
+	}
 }
 
 func newCmdTestDeps(t *testing.T) *cmdTestDeps {
 	t.Helper()
 	rootDir := t.TempDir()
 	configPath := filepath.Join(rootDir, "config", "config.json")
-	provider := &cmdFakeProvider{}
+	provider := &cmdFakeProvider{name: "podman"}
+	dockerProvider := &cmdFakeProvider{name: "docker"}
 	agentInstance := &cmdFakeAgent{}
 	agents := registry.New[agent.Agent]()
 	if err := agents.Register("opencode", agentInstance); err != nil {
@@ -136,20 +151,35 @@ func newCmdTestDeps(t *testing.T) *cmdTestDeps {
 	if err := providers.Register("podman", provider); err != nil {
 		t.Fatalf("register provider: %v", err)
 	}
+	if err := providers.Register("docker", dockerProvider); err != nil {
+		t.Fatalf("register docker provider: %v", err)
+	}
 	manager := &environment.Manager{
-		Store:     environment.Store{Dir: filepath.Join(rootDir, "config", "environments")},
-		Agents:    agents,
-		Providers: providers,
+		Store:          environment.Store{Dir: filepath.Join(rootDir, "config", "environments")},
+		Agents:         agents,
+		Providers:      providers,
+		ActiveProvider: "podman",
+	}
+	factories := envFactories{
+		configPath:   func() (string, error) { return configPath, nil },
+		runtimeProbe: func(context.Context) runtime.Report { return cmdInstalledRuntimes() },
+		providers:    func() (*registry.Registry[sandbox.SandboxProvider], error) { return providers, nil },
+	}
+	factories.manager = func() (*environment.Manager, error) {
+		cfg, _, err := loadGlobalConfig(factories)
+		if err != nil {
+			return nil, err
+		}
+		manager.ActiveProvider = cfg.Defaults.Provider
+		return manager, nil
 	}
 	return &cmdTestDeps{
-		factories: envFactories{
-			manager:    func() (*environment.Manager, error) { return manager, nil },
-			configPath: func() (string, error) { return configPath, nil },
-		},
-		manager:    manager,
-		provider:   provider,
-		agent:      agentInstance,
-		configPath: configPath,
+		factories:      factories,
+		manager:        manager,
+		provider:       provider,
+		dockerProvider: dockerProvider,
+		agent:          agentInstance,
+		configPath:     configPath,
 	}
 }
 
@@ -357,16 +387,39 @@ func TestWhoamiReportsSelectionAndStatus(t *testing.T) {
 	}
 }
 
-func TestConfigUpdatesDefaultsAndWarnsAboutDocker(t *testing.T) {
+func TestWhoamiReturnsInspectError(t *testing.T) {
+	deps := newCmdTestDeps(t)
+	root := makeProject(t, "repo")
+	mustExecute(t, deps, "", "env", "create", root, "--name", "curious_otter")
+	deps.provider.sandboxes[environment.ContainerName("curious_otter")].inspectErr = errors.New("daemon unavailable")
+
+	_, err := executeRootCommand(deps, "", "whoami", root)
+	if err == nil || !strings.Contains(err.Error(), "inspect selected environment curious_otter") || !strings.Contains(err.Error(), "daemon unavailable") {
+		t.Fatalf("whoami error = %v, want inspect error", err)
+	}
+}
+
+func TestConfigUpdatesDefaultsAndReportsInactiveRuntime(t *testing.T) {
 	deps := newCmdTestDeps(t)
 	out := mustExecute(t, deps, "", "config")
-	if !strings.Contains(out, "provider: podman") || !strings.Contains(out, "image: debian:12-slim") {
-		t.Fatalf("config output = %q", out)
+	for _, want := range []string{
+		"provider: podman",
+		"image: debian:12-slim",
+		"note: docker is installed but not selectable while podman is the active provider",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("config output %q does not contain %q", out, want)
+		}
 	}
 
 	out = mustExecute(t, deps, "", "config", "provider", "docker")
-	if !strings.Contains(out, "no Docker adapter exists in v1") {
-		t.Fatalf("docker warning = %q", out)
+	for _, want := range []string{
+		"provider: docker",
+		"note: podman is installed but not selectable while docker is the active provider",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("switch output %q does not contain %q", out, want)
+		}
 	}
 	mustExecute(t, deps, "", "config", "network", "host")
 	cfg := storedGlobalConfig(t, deps)
@@ -375,17 +428,172 @@ func TestConfigUpdatesDefaultsAndWarnsAboutDocker(t *testing.T) {
 	}
 }
 
-func TestDockerPreferenceFailsExplicitlyWithoutCreatingContainer(t *testing.T) {
+func TestConfigProviderRejectsMissingRuntimeBeforeSaving(t *testing.T) {
+	deps := newCmdTestDeps(t)
+	deps.factories.runtimeProbe = func(context.Context) runtime.Report {
+		return runtime.Report{Podman: runtime.Status{Name: runtime.Podman, Installed: true, Path: "/usr/bin/podman"}}
+	}
+
+	out, err := executeRootCommand(deps, "", "config", "provider", "docker")
+	if err == nil || !strings.Contains(err.Error(), "docker is the active provider but was not found on PATH") {
+		t.Fatalf("missing runtime error = %v", err)
+	}
+	if strings.Contains(out, "provider: docker") {
+		t.Fatalf("failed switch printed new defaults: %q", out)
+	}
+	if got := storedGlobalConfig(t, deps).Defaults.Provider; got != "podman" {
+		t.Fatalf("saved provider = %q, want podman", got)
+	}
+}
+
+func TestActiveDockerProviderCreatesDockerEnvironmentWithoutFallback(t *testing.T) {
 	deps := newCmdTestDeps(t)
 	project := makeProject(t, "project")
 	mustExecute(t, deps, "", "config", "provider", "docker")
+	mustExecute(t, deps, "", project, "--name", "brave_panda")
 
-	_, err := executeRootCommand(deps, "", project)
-	if err == nil || !strings.Contains(err.Error(), "docker") {
-		t.Fatalf("docker preference error = %v, want explicit unsupported-provider error", err)
+	cfg := singleEnvironment(t, deps)
+	if cfg.Sandbox.Provider != "docker" {
+		t.Fatalf("environment provider = %q, want docker", cfg.Sandbox.Provider)
 	}
-	if deps.provider.creates != 0 {
-		t.Fatalf("creates = %d, want 0 when Docker is selected", deps.provider.creates)
+	if deps.dockerProvider.creates != 1 || deps.provider.creates != 0 {
+		t.Fatalf("creates: docker=%d podman=%d, want 1/0", deps.dockerProvider.creates, deps.provider.creates)
+	}
+	if got := storedGlobalConfig(t, deps).Defaults.Provider; got != "docker" {
+		t.Fatalf("active provider = %q, want docker", got)
+	}
+}
+
+func TestCreationProviderMismatchFailsBeforeSandboxChanges(t *testing.T) {
+	deps := newCmdTestDeps(t)
+	podmanProject := makeProject(t, "podman-project")
+
+	for _, args := range [][]string{
+		{"env", "create", podmanProject, "--name", "mismatch", "--provider", "docker"},
+		{podmanProject, "--name", "mismatch", "--provider", "docker"},
+	} {
+		_, err := executeRootCommand(deps, "", args...)
+		if err == nil || !strings.Contains(err.Error(), "does not match active provider") {
+			t.Fatalf("execute %v: error = %v, want provider mismatch", args, err)
+		}
+	}
+	configs, err := deps.manager.Store.List()
+	if err != nil {
+		t.Fatalf("list environments: %v", err)
+	}
+	if len(configs) != 0 {
+		t.Fatalf("mismatch saved configs: %v", configs)
+	}
+	if deps.provider.creates != 0 || deps.dockerProvider.creates != 0 {
+		t.Fatalf("mismatch touched sandboxes: podman=%d docker=%d", deps.provider.creates, deps.dockerProvider.creates)
+	}
+	if got := storedGlobalConfig(t, deps).Defaults.Provider; got != "podman" {
+		t.Fatalf("mismatch switched active provider to %q", got)
+	}
+
+	dockerProject := makeProject(t, "docker-project")
+	mustExecute(t, deps, "", "config", "provider", "docker")
+	_, err = executeRootCommand(deps, "", "env", "create", dockerProject, "--name", "mismatch", "--provider", "podman")
+	if err == nil || !strings.Contains(err.Error(), "does not match active provider") {
+		t.Fatalf("reverse mismatch error = %v", err)
+	}
+	if got := storedGlobalConfig(t, deps).Defaults.Provider; got != "docker" {
+		t.Fatalf("reverse mismatch switched active provider to %q", got)
+	}
+}
+
+type cmdFakeActivity struct {
+	creates   int
+	sandboxes int
+	starts    int
+	stops     int
+	restarts  int
+}
+
+func fakeActivity(provider *cmdFakeProvider) cmdFakeActivity {
+	activity := cmdFakeActivity{creates: provider.creates, sandboxes: len(provider.sandboxes)}
+	for _, sandboxState := range provider.sandboxes {
+		activity.starts += sandboxState.starts
+		activity.stops += sandboxState.stops
+		activity.restarts += sandboxState.restarts
+	}
+	return activity
+}
+
+func requireProviderBlocked(t *testing.T, err error, operation string) {
+	t.Helper()
+	if !errors.Is(err, environment.ErrProviderBlocked) {
+		t.Fatalf("%s error = %v, want ErrProviderBlocked", operation, err)
+	}
+}
+
+func TestInactiveProviderEnvironmentsAreBlockedAcrossCLI(t *testing.T) {
+	deps := newCmdTestDeps(t)
+	podmanRoot := makeProject(t, "podman-project")
+	dockerRoot := makeProject(t, "docker-project")
+	mustExecute(t, deps, "", "env", "create", podmanRoot, "--name", "curious_otter")
+	mustExecute(t, deps, "", "config", "provider", "docker")
+	mustExecute(t, deps, "", "env", "create", dockerRoot, "--name", "brave_panda")
+	mustExecute(t, deps, "", "config", "provider", "podman")
+
+	out := mustExecute(t, deps, "", "env", "ls")
+	if !strings.Contains(out, "curious_otter") || strings.Contains(out, "brave_panda") {
+		t.Fatalf("env ls did not filter to active provider: %q", out)
+	}
+	out = mustExecute(t, deps, "", "env", "ls", dockerRoot)
+	if strings.Contains(out, "brave_panda") {
+		t.Fatalf("env ls listed inactive covering environment: %q", out)
+	}
+
+	global := storedGlobalConfig(t, deps)
+	if err := global.SetDirectoryEnvironment(podmanRoot, "brave_panda"); err != nil {
+		t.Fatalf("set inactive pointer: %v", err)
+	}
+	if err := config.Save(deps.configPath, global); err != nil {
+		t.Fatalf("save inactive pointer: %v", err)
+	}
+
+	blocked := []struct {
+		operation string
+		args      []string
+	}{
+		{"inspect", []string{"env", "inspect", "brave_panda"}},
+		{"env use", []string{"env", "use", "brave_panda", podmanRoot}},
+		{"whoami", []string{"whoami", podmanRoot}},
+		{"launch override", []string{"--env", "brave_panda", podmanRoot}},
+		{"shell", []string{"shell", "brave_panda"}},
+		{"exec", []string{"exec", "brave_panda", "--", "pwd"}},
+		{"env start", []string{"env", "start", "brave_panda"}},
+		{"env stop", []string{"env", "stop", "brave_panda"}},
+		{"env restart", []string{"env", "restart", "brave_panda"}},
+		{"env rm", []string{"env", "rm", "brave_panda", "--force"}},
+	}
+	for _, test := range blocked {
+		_, err := executeRootCommand(deps, "", test.args...)
+		requireProviderBlocked(t, err, test.operation)
+	}
+
+	_, err := executeRootCommand(deps, "", "env", "ls", podmanRoot)
+	requireProviderBlocked(t, err, "env ls with inactive pointer")
+
+	afterPodman := fakeActivity(deps.provider)
+	afterDocker := fakeActivity(deps.dockerProvider)
+	if afterPodman.creates != 1 || afterDocker.creates != 1 || afterDocker.sandboxes != 1 {
+		t.Fatalf("blocked operations changed containers: podman=%+v docker=%+v", afterPodman, afterDocker)
+	}
+	if afterPodman.starts+afterPodman.stops+afterPodman.restarts != 0 ||
+		afterDocker.starts+afterDocker.stops+afterDocker.restarts != 0 {
+		t.Fatalf("blocked operations changed sandbox state: podman=%+v docker=%+v", afterPodman, afterDocker)
+	}
+	configs, err := deps.manager.Store.List()
+	if err != nil {
+		t.Fatalf("list environments: %v", err)
+	}
+	if len(configs) != 2 {
+		t.Fatalf("environments = %d, want both stored: %v", len(configs), configs)
+	}
+	if _, err := deps.manager.Store.Load("brave_panda"); err != nil {
+		t.Fatalf("blocked removal deleted inactive config: %v", err)
 	}
 }
 

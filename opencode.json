@@ -10,6 +10,10 @@
     { "action": "shell", "resource": "podman system reset *", "effect": "deny" },
     { "action": "shell", "resource": "podman rm --all *", "effect": "deny" },
     { "action": "shell", "resource": "podman rm -a *", "effect": "deny" },
-    { "action": "shell", "resource": "podman run --rm *", "effect": "deny" }
+    { "action": "shell", "resource": "podman run --rm *", "effect": "deny" },
+    { "action": "shell", "resource": "docker system prune -a *", "effect": "deny" },
+    { "action": "shell", "resource": "docker rm -f $(docker ps -aq)*", "effect": "deny" },
+    { "action": "shell", "resource": "docker rm --force *", "effect": "deny" },
+    { "action": "shell", "resource": "docker run --rm *", "effect": "deny" }
   ]
 }

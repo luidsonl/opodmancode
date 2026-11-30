@@ -394,15 +394,27 @@ func (s Store) EnsureUniqueID(id, exceptName string) error {
 	return nil
 }
 
-// Names returns the names of all active environments.
+// Names returns all environment names present in the store, including legacy
+// configs. Legacy names are included so callers never generate or reuse a name
+// that would overwrite an untouched legacy state-volume environment.
 func (s Store) Names() (map[string]bool, error) {
-	configs, err := s.List()
+	entries, err := os.ReadDir(s.Dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]bool{}, nil
+	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list environments: %w", err)
 	}
-	out := make(map[string]bool, len(configs))
-	for _, cfg := range configs {
-		out[cfg.Name] = true
+	names := make(map[string]bool)
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
+			continue
+		}
+		name := strings.TrimSuffix(entry.Name(), ".json")
+		if err := config.ValidateName("name", name); err != nil {
+			continue
+		}
+		names[name] = true
 	}
-	return out, nil
+	return names, nil
 }

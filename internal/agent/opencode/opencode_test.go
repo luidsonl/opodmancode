@@ -147,3 +147,15 @@ func TestInstallUsesDistroSpecificStepsInsideSandbox(t *testing.T) {
 		})
 	}
 }
+
+func TestCapabilitiesDeclareBothSupportedProviders(t *testing.T) {
+	got := New().Capabilities()
+	for _, want := range []string{"podman", "docker"} {
+		if !got.SupportsProvider(want) {
+			t.Fatalf("providers = %v, do not include %q", got.Providers, want)
+		}
+	}
+	if len(got.Providers) != 2 {
+		t.Fatalf("providers = %v, want only podman and docker", got.Providers)
+	}
+}

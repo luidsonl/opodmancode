@@ -144,3 +144,58 @@ func TestResolverNoCandidate(t *testing.T) {
 		t.Fatalf("no candidate error = %v, want ErrNoCandidate", err)
 	}
 }
+
+func seedProviderEnvironment(t *testing.T, store Store, name, root, provider string) *Config {
+	t.Helper()
+	cfg, err := New(name, root, "opencode", provider, image.Debian, "default")
+	if err != nil {
+		t.Fatalf("new config: %v", err)
+	}
+	if err := store.Save(cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+	return cfg
+}
+
+func TestResolverFiltersInactiveProviderCandidates(t *testing.T) {
+	dir := t.TempDir()
+	store := Store{Dir: filepath.Join(dir, "envs")}
+	podmanEnv := seedProviderEnvironment(t, store, "curious_otter", dir, "podman")
+	dockerEnv := seedProviderEnvironment(t, store, "brave_panda", dir, "docker")
+
+	selected, err := (Resolver{Store: store, ActiveProvider: "podman"}).Resolve("", dir, config.New())
+	if err != nil {
+		t.Fatalf("resolve podman: %v", err)
+	}
+	if selected.Config.Name != podmanEnv.Name {
+		t.Fatalf("podman-active selection = %q, want %q", selected.Config.Name, podmanEnv.Name)
+	}
+
+	selected, err = (Resolver{Store: store, ActiveProvider: "docker"}).Resolve("", dir, config.New())
+	if err != nil {
+		t.Fatalf("resolve docker: %v", err)
+	}
+	if selected.Config.Name != dockerEnv.Name {
+		t.Fatalf("docker-active selection = %q, want %q", selected.Config.Name, dockerEnv.Name)
+	}
+}
+
+func TestResolverBlocksExplicitAndSavedInactiveProvider(t *testing.T) {
+	dir := t.TempDir()
+	store := Store{Dir: filepath.Join(dir, "envs")}
+	seedProviderEnvironment(t, store, "curious_otter", dir, "podman")
+	dockerEnv := seedProviderEnvironment(t, store, "brave_panda", dir, "docker")
+	resolver := Resolver{Store: store, ActiveProvider: "podman"}
+
+	if _, err := resolver.Resolve(dockerEnv.Name, dir, config.New()); !errors.Is(err, ErrProviderBlocked) {
+		t.Fatalf("override error = %v, want ErrProviderBlocked", err)
+	}
+
+	global := config.New()
+	if err := global.SetDirectoryEnvironment(dir, dockerEnv.Name); err != nil {
+		t.Fatalf("set pointer: %v", err)
+	}
+	if _, err := resolver.Resolve("", dir, global); !errors.Is(err, ErrProviderBlocked) {
+		t.Fatalf("saved pointer error = %v, want ErrProviderBlocked", err)
+	}
+}

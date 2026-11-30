@@ -4,7 +4,6 @@ package runtime
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -14,9 +13,7 @@ import (
 type Name string
 
 const (
-	// Podman is the only provider used by v1.
 	Podman Name = "podman"
-	// Docker is detected for diagnostics only; it is never used as a fallback.
 	Docker Name = "docker"
 )
 
@@ -28,7 +25,7 @@ type Status struct {
 	Version   string
 }
 
-// Report is a Podman-first snapshot of local runtimes.
+// Report is a snapshot of local runtimes.
 type Report struct {
 	Podman Status
 	Docker Status
@@ -46,7 +43,7 @@ func Detect(ctx context.Context) Report {
 }
 
 // DetectWith probes runtimes with injectable functions for unit testing.
-// Podman is always probed before Docker.
+// Podman is always probed before Docker for stable diagnostics.
 func DetectWith(ctx context.Context, lookPath LookPathFunc, version VersionFunc) Report {
 	return Report{
 		Podman: probe(ctx, Podman, lookPath, version),
@@ -54,28 +51,49 @@ func DetectWith(ctx context.Context, lookPath LookPathFunc, version VersionFunc)
 	}
 }
 
-// Preferred returns the runtime v1 selects when available.
-func (Report) Preferred() Name {
-	return Podman
-}
-
-// Selected returns the preferred runtime when it is installed.
-func (r Report) Selected() (Status, bool) {
-	if r.Podman.Installed {
-		return r.Podman, true
+// StatusFor returns the status for a runtime name.
+func (r Report) StatusFor(name Name) Status {
+	switch name {
+	case Podman:
+		return r.Podman
+	case Docker:
+		return r.Docker
+	default:
+		return Status{Name: name}
 	}
-	return Status{}, false
 }
 
-// Error explains why no usable provider is available, if that is the case.
-func (r Report) Error() error {
-	if r.Podman.Installed {
+// ErrorForActive explains why the active provider runtime cannot be used.
+// The inactive runtime is diagnostic only; there is never a fallback.
+func (r Report) ErrorForActive(active Name) error {
+	if active != Podman && active != Docker {
+		return fmt.Errorf("unsupported active provider %q", active)
+	}
+	if r.StatusFor(active).Installed {
 		return nil
 	}
-	if r.Docker.Installed {
-		return errors.New("podman is required; docker is installed but unsupported by opodmancode")
+	other := Podman
+	if active == Podman {
+		other = Docker
 	}
-	return errors.New("podman is required but was not found on PATH")
+	if r.StatusFor(other).Installed {
+		return fmt.Errorf("%s is the active provider but was not found on PATH; %s is installed but is not selectable while %s is active", active, other, active)
+	}
+	return fmt.Errorf("%s is the active provider but was not found on PATH", active)
+}
+
+// DiagnosticForInactive returns a human-readable diagnostic for the inactive
+// runtime, or empty string when it is not installed.
+func (r Report) DiagnosticForInactive(active Name) string {
+	other := Podman
+	if active == Podman {
+		other = Docker
+	}
+	status := r.StatusFor(other)
+	if !status.Installed {
+		return ""
+	}
+	return fmt.Sprintf("%s is installed but not selectable while %s is the active provider", other, active)
 }
 
 func probe(ctx context.Context, name Name, lookPath LookPathFunc, version VersionFunc) Status {

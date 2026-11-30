@@ -7,6 +7,7 @@ import (
 
 	"opodmancode/internal/config"
 	"opodmancode/internal/image"
+	"opodmancode/internal/runtime"
 )
 
 func addConfigCommands(root *cobra.Command, factories envFactories) {
@@ -19,7 +20,7 @@ func addConfigCommands(root *cobra.Command, factories envFactories) {
 			if err != nil {
 				return err
 			}
-			return printDefaults(cmd, cfg.Defaults)
+			return printDefaults(cmd, factories, cfg.Defaults)
 		},
 	}
 
@@ -48,26 +49,43 @@ func newDefaultCommand(factories envFactories, name string, allowed []string, se
 			}
 			next := cfg.Defaults
 			set(&next, args[0])
+			if name == "provider" {
+				if err := detectRuntime(factories, cmd.Context()).ErrorForActive(runtime.Name(next.Provider)); err != nil {
+					return err
+				}
+				providerRegistry, err := providersFromFactories(factories)
+				if err != nil {
+					return err
+				}
+				p, err := providerRegistry.Resolve(next.Provider)
+				if err != nil {
+					return err
+				}
+				if err := p.CheckAvailability(cmd.Context()); err != nil {
+					return err
+				}
+			}
 			if err := cfg.SetDefaults(next); err != nil {
 				return err
 			}
 			if err := saveGlobalConfig(factories, cfg); err != nil {
 				return err
 			}
-			if err := printDefaults(cmd, cfg.Defaults); err != nil {
-				return err
-			}
-			if name == "provider" && args[0] == "docker" {
-				_, err = fmt.Fprintln(cmd.OutOrStdout(), "warning: docker is stored as a preference only; no Docker adapter exists in v1")
-			}
-			return err
+			return printDefaults(cmd, factories, cfg.Defaults)
 		},
 	}
 }
 
-func printDefaults(cmd *cobra.Command, defaults config.Defaults) error {
+func printDefaults(cmd *cobra.Command, factories envFactories, defaults config.Defaults) error {
 	_, err := fmt.Fprintf(cmd.OutOrStdout(),
 		"provider: %s\nagent: %s\nimage: %s\nnetwork: %s\n",
 		defaults.Provider, defaults.Agent, defaults.Image, defaults.Network)
+	if err != nil {
+		return err
+	}
+	report := detectRuntime(factories, cmd.Context())
+	if diag := report.DiagnosticForInactive(runtime.Name(defaults.Provider)); diag != "" {
+		_, err = fmt.Fprintln(cmd.ErrOrStderr(), "note:", diag)
+	}
 	return err
 }

@@ -173,3 +173,15 @@ func TestSaveUsesPrivatePermissions(t *testing.T) {
 		t.Fatalf("config dir permissions = %o, want 700", got)
 	}
 }
+
+func TestDefaultsAcceptDockerAsActiveProvider(t *testing.T) {
+	cfg := New()
+	cfg.Defaults.Provider = "docker"
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("validate docker active provider: %v", err)
+	}
+	cfg.Defaults.Provider = "containerd"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "unsupported default provider") {
+		t.Fatalf("unsupported provider error = %v", err)
+	}
+}

@@ -37,7 +37,7 @@ func (Adapter) Name() string { return "opencode" }
 
 func (Adapter) Capabilities() agent.Capabilities {
 	return agent.Capabilities{
-		Providers: []string{"podman"},
+		Providers: []string{"podman", "docker"},
 		Images:    imagepkg.Supported(),
 	}
 }

@@ -42,8 +42,14 @@ func (Adapter) Capabilities() sandbox.Capabilities {
 	}
 }
 
-func (Adapter) CheckAvailability(ctx context.Context) error {
-	return runtime.Detect(ctx).Error()
+func (a Adapter) CheckAvailability(ctx context.Context) error {
+	if err := runtime.Detect(ctx).ErrorForActive(runtime.Podman); err != nil {
+		return err
+	}
+	if _, err := a.runner.Output(ctx, "info", "--format", "{{.ServerVersion}}"); err != nil {
+		return fmt.Errorf("podman is installed but not available: %w", err)
+	}
+	return nil
 }
 
 // Create creates a labelled, persistent container. It never passes --rm and

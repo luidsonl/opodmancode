@@ -29,15 +29,11 @@ func addLaunchCommand(root *cobra.Command, factories envFactories) {
 		if err != nil {
 			return err
 		}
-		global, _, err := loadGlobalConfig(factories)
+		global, _, manager, err := loadGlobalConfigAndManager(factories)
 		if err != nil {
 			return err
 		}
-		manager, err := factories.manager()
-		if err != nil {
-			return err
-		}
-		resolver := &environment.Resolver{Store: manager.Store}
+		resolver := &environment.Resolver{Store: manager.Store, ActiveProvider: manager.ActiveProvider}
 		override := environmentOverride(cmd)
 		selection, err := resolver.Resolve(override, dir, global)
 		recordSelection := false

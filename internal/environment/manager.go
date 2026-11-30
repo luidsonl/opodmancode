@@ -34,9 +34,10 @@ type CreateOptions struct {
 // Manager coordinates environment config and provider lifecycle actions.
 // It depends only on core interfaces and registries.
 type Manager struct {
-	Store     Store
-	Agents    *registry.Registry[agent.Agent]
-	Providers *registry.Registry[sandbox.SandboxProvider]
+	Store          Store
+	Agents         *registry.Registry[agent.Agent]
+	Providers      *registry.Registry[sandbox.SandboxProvider]
+	ActiveProvider string
 }
 
 // Create validates a new environment, creates its persistent container, then
@@ -78,7 +79,9 @@ func (m *Manager) Create(ctx context.Context, options CreateOptions) (*Config, e
 	}
 	if _, err := m.Store.Load(name); err == nil {
 		return nil, fmt.Errorf("environment %q already exists", name)
-	} else if !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrLegacy) {
+	} else if errors.Is(err, ErrLegacy) {
+		return nil, fmt.Errorf("environment %q uses an unsupported legacy state-volume config and cannot be reused; leave it untouched and choose a different name", name)
+	} else if !errors.Is(err, ErrNotFound) {
 		return nil, err
 	}
 
@@ -102,19 +105,30 @@ func (m *Manager) Create(ctx context.Context, options CreateOptions) (*Config, e
 	return cfg, nil
 }
 
-// Get loads one environment config.
+// Get loads one environment config when it belongs to the active provider.
 func (m *Manager) Get(name string) (*Config, error) {
-	return m.Store.Load(name)
+	cfg, err := m.Store.Load(name)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.checkProviderActive(cfg.Sandbox.Provider); err != nil {
+		return nil, err
+	}
+	return cfg, nil
 }
 
-// List returns environments with best-effort sandbox status.
+// List returns active-provider environments with best-effort sandbox status.
 func (m *Manager) List(ctx context.Context) ([]View, error) {
 	configs, err := m.Store.List()
 	if err != nil {
 		return nil, err
 	}
+	active := m.activeProvider()
 	views := make([]View, 0, len(configs))
 	for _, cfg := range configs {
+		if cfg.Sandbox.Provider != active {
+			continue
+		}
 		view, err := m.view(ctx, cfg)
 		if err != nil {
 			return nil, err
@@ -124,8 +138,8 @@ func (m *Manager) List(ctx context.Context) ([]View, error) {
 	return views, nil
 }
 
-// ListForDirectory returns environments that cover dir, ordered by directory
-// depth (deepest first) and then name.
+// ListForDirectory returns active-provider environments that cover dir, ordered
+// by directory depth (deepest first) and then name.
 func (m *Manager) ListForDirectory(ctx context.Context, dir string) ([]View, error) {
 	views, err := m.List(ctx)
 	if err != nil {
@@ -156,7 +170,7 @@ func sortViews(views []View) {
 
 // Inspect returns full config and observed sandbox state for one environment.
 func (m *Manager) Inspect(ctx context.Context, name string) (View, error) {
-	cfg, err := m.Store.Load(name)
+	cfg, err := m.Get(name)
 	if err != nil {
 		return View{}, err
 	}
@@ -189,7 +203,7 @@ func (m *Manager) view(ctx context.Context, cfg *Config) (View, error) {
 
 // EnsureRunning resolves an environment to a running managed sandbox.
 func (m *Manager) EnsureRunning(ctx context.Context, name string) (sandbox.Sandbox, *Config, error) {
-	cfg, err := m.Store.Load(name)
+	cfg, err := m.Get(name)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -247,7 +261,7 @@ func ensureAgentReady(ctx context.Context, a agent.Agent, cfg *Config, target sa
 
 // AgentEnv returns the agent's process environment. It never touches a sandbox.
 func (m *Manager) AgentEnv(name string) ([]string, error) {
-	cfg, err := m.Store.Load(name)
+	cfg, err := m.Get(name)
 	if err != nil {
 		return nil, err
 	}
@@ -280,7 +294,7 @@ func (m *Manager) Launch(ctx context.Context, name string, options agent.LaunchO
 
 // Start creates the sandbox if absent and starts it when stopped.
 func (m *Manager) Start(ctx context.Context, name string) error {
-	cfg, err := m.Store.Load(name)
+	cfg, err := m.Get(name)
 	if err != nil {
 		return err
 	}
@@ -353,7 +367,7 @@ func (m *Manager) Restart(ctx context.Context, name string) error {
 // Remove deletes only the managed container and its config. Host files are
 // never touched.
 func (m *Manager) Remove(ctx context.Context, name string) error {
-	cfg, err := m.Store.Load(name)
+	cfg, err := m.Get(name)
 	if err != nil {
 		return err
 	}
@@ -376,7 +390,7 @@ func (m *Manager) Remove(ctx context.Context, name string) error {
 }
 
 func (m *Manager) attach(ctx context.Context, name string) (sandbox.Sandbox, sandbox.SandboxProvider, *Config, error) {
-	cfg, err := m.Store.Load(name)
+	cfg, err := m.Get(name)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -394,9 +408,24 @@ func (m *Manager) attach(ctx context.Context, name string) (sandbox.Sandbox, san
 	return target, provider, cfg, nil
 }
 
+func (m *Manager) activeProvider() string {
+	if m.ActiveProvider == "" {
+		return "podman"
+	}
+	return m.ActiveProvider
+}
+
+func (m *Manager) checkProviderActive(providerName string) error {
+	active := m.activeProvider()
+	if providerName != active {
+		return fmt.Errorf("%w: environment provider %q is not selectable while %q is the active provider; run `opodmancode config provider %s` to switch", ErrProviderBlocked, providerName, active, providerName)
+	}
+	return nil
+}
+
 func (m *Manager) resolveAdapters(agentName, providerName string) (agent.Agent, sandbox.SandboxProvider, error) {
-	if providerName == "docker" {
-		return nil, nil, errors.New("provider docker is configured but no Docker adapter exists in v1; run `opodmancode config provider podman`")
+	if err := m.checkProviderActive(providerName); err != nil {
+		return nil, nil, err
 	}
 	a, err := m.Agents.Resolve(agentName)
 	if err != nil {

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -12,38 +13,50 @@ import (
 	"opodmancode/internal/config"
 	"opodmancode/internal/environment"
 	"opodmancode/internal/registry"
+	"opodmancode/internal/runtime"
 	"opodmancode/internal/sandbox"
+	"opodmancode/internal/sandbox/docker"
 	"opodmancode/internal/sandbox/podman"
 )
 
 type envFactories struct {
-	manager    func() (*environment.Manager, error)
-	configPath func() (string, error)
+	manager      func() (*environment.Manager, error)
+	configPath   func() (string, error)
+	runtimeProbe func(context.Context) runtime.Report
+	providers    func() (*registry.Registry[sandbox.SandboxProvider], error)
 }
 
 func newEnvFactories() envFactories {
-	return envFactories{
-		configPath: config.DefaultPath,
-		manager: func() (*environment.Manager, error) {
-			agents, err := newAgentRegistry()
-			if err != nil {
-				return nil, err
-			}
-			providers, err := newProviderRegistry()
-			if err != nil {
-				return nil, err
-			}
-			dir, err := config.DefaultDir()
-			if err != nil {
-				return nil, err
-			}
-			return &environment.Manager{
-				Store:     environment.Store{Dir: filepath.Join(dir, "environments")},
-				Agents:    agents,
-				Providers: providers,
-			}, nil
-		},
+	factories := envFactories{
+		configPath:   config.DefaultPath,
+		runtimeProbe: runtime.Detect,
+		providers:    newProviderRegistry,
 	}
+	factories.manager = func() (*environment.Manager, error) {
+		agents, err := newAgentRegistry()
+		if err != nil {
+			return nil, err
+		}
+		providers, err := newProviderRegistry()
+		if err != nil {
+			return nil, err
+		}
+		dir, err := config.DefaultDir()
+		if err != nil {
+			return nil, err
+		}
+		global, _, err := loadGlobalConfig(factories)
+		if err != nil {
+			return nil, err
+		}
+		return &environment.Manager{
+			Store:          environment.Store{Dir: filepath.Join(dir, "environments")},
+			Agents:         agents,
+			Providers:      providers,
+			ActiveProvider: global.Defaults.Provider,
+		}, nil
+	}
+	return factories
 }
 
 func newAgentRegistry() (*registry.Registry[agent.Agent], error) {
@@ -57,6 +70,9 @@ func newAgentRegistry() (*registry.Registry[agent.Agent], error) {
 func newProviderRegistry() (*registry.Registry[sandbox.SandboxProvider], error) {
 	providers := registry.New[sandbox.SandboxProvider]()
 	if err := providers.Register("podman", podman.New()); err != nil {
+		return nil, fmt.Errorf("register provider: %w", err)
+	}
+	if err := providers.Register("docker", docker.New()); err != nil {
 		return nil, fmt.Errorf("register provider: %w", err)
 	}
 	return providers, nil
@@ -91,6 +107,22 @@ func saveGlobalConfig(factories envFactories, cfg *config.Config) error {
 	return config.Save(path, cfg)
 }
 
+// loadGlobalConfigAndManager uses one config snapshot for command logic and
+// manager enforcement. Without this, a provider switch between the two loads
+// could let selection and lifecycle checks disagree about the active provider.
+func loadGlobalConfigAndManager(factories envFactories) (*config.Config, bool, *environment.Manager, error) {
+	cfg, exists, err := loadGlobalConfig(factories)
+	if err != nil {
+		return nil, false, nil, err
+	}
+	manager, err := factories.manager()
+	if err != nil {
+		return nil, false, nil, err
+	}
+	manager.ActiveProvider = cfg.Defaults.Provider
+	return cfg, exists, manager, nil
+}
+
 func environmentOverride(cmd *cobra.Command) string {
 	override, err := cmd.Root().PersistentFlags().GetString("env")
 	if err != nil {
@@ -99,11 +131,16 @@ func environmentOverride(cmd *cobra.Command) string {
 	return override
 }
 
-func resolverFor(factories envFactories) (*environment.Resolver, error) {
-	manager, err := factories.manager()
-	if err != nil {
-		return nil, err
+func detectRuntime(factories envFactories, ctx context.Context) runtime.Report {
+	if factories.runtimeProbe != nil {
+		return factories.runtimeProbe(ctx)
 	}
-	store := manager.Store
-	return &environment.Resolver{Store: store}, nil
+	return runtime.Detect(ctx)
+}
+
+func providersFromFactories(factories envFactories) (*registry.Registry[sandbox.SandboxProvider], error) {
+	if factories.providers != nil {
+		return factories.providers()
+	}
+	return newProviderRegistry()
 }

@@ -16,6 +16,8 @@ var (
 	ErrNoCandidate = errors.New("no environment covers directory")
 	// ErrStalePointer means a stored default no longer names a usable env.
 	ErrStalePointer = errors.New("stale directory environment pointer")
+	// ErrProviderBlocked means an environment belongs to the inactive provider.
+	ErrProviderBlocked = errors.New("environment provider is blocked by the active provider")
 )
 
 // AmbiguousError lists envs that cover a directory when no default exists.
@@ -37,12 +39,28 @@ type Selection struct {
 
 // Resolver applies ADR-0008's precedence rules without touching sandboxes.
 type Resolver struct {
-	Store Store
+	Store          Store
+	ActiveProvider string
+}
+
+func (r Resolver) activeProvider() string {
+	if r.ActiveProvider == "" {
+		return "podman"
+	}
+	return r.ActiveProvider
+}
+
+func (r Resolver) checkProvider(cfg *Config) error {
+	active := r.activeProvider()
+	if cfg.Sandbox.Provider != active {
+		return fmt.Errorf("%w: environment %q uses provider %q, but %q is the active provider; run `opodmancode config provider %s` to switch", ErrProviderBlocked, cfg.Name, cfg.Sandbox.Provider, active, cfg.Sandbox.Provider)
+	}
+	return nil
 }
 
 // Resolve selects an environment for target. override wins for one command and
 // never mutates config. An exact saved pointer wins next; otherwise the deepest
-// covering directory is used.
+// covering directory is used. Only environments matching ActiveProvider are selectable.
 func (r Resolver) Resolve(override, target string, global *config.Config) (Selection, error) {
 	if err := volumes.ValidateStoredDirectory(target); err != nil {
 		return Selection{}, err
@@ -64,9 +82,10 @@ func (r Resolver) Resolve(override, target string, global *config.Config) (Selec
 	if err != nil {
 		return Selection{}, err
 	}
+	active := r.activeProvider()
 	candidates := make([]*Config, 0, len(configs))
 	for _, cfg := range configs {
-		if cfg.Covers(target) {
+		if cfg.Sandbox.Provider == active && cfg.Covers(target) {
 			candidates = append(candidates, cfg)
 		}
 	}
@@ -120,6 +139,9 @@ func (r Resolver) selectNamed(name, target, source string) (Selection, error) {
 		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrLegacy) {
 			return Selection{}, fmt.Errorf("%w: %q is unavailable (%v); run `opodmancode env ls %s`", ErrStalePointer, name, err, target)
 		}
+		return Selection{}, err
+	}
+	if err := r.checkProvider(cfg); err != nil {
 		return Selection{}, err
 	}
 	if !cfg.Covers(target) {

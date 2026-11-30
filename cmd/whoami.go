@@ -19,15 +19,11 @@ func addWhoamiCommand(root *cobra.Command, factories envFactories) {
 			if err != nil {
 				return err
 			}
-			global, _, err := loadGlobalConfig(factories)
+			global, _, manager, err := loadGlobalConfigAndManager(factories)
 			if err != nil {
 				return err
 			}
-			manager, err := factories.manager()
-			if err != nil {
-				return err
-			}
-			resolver := &environment.Resolver{Store: manager.Store}
+			resolver := &environment.Resolver{Store: manager.Store, ActiveProvider: manager.ActiveProvider}
 			selection, err := resolver.Resolve(environmentOverride(cmd), dir, global)
 			if err != nil {
 				if errors.Is(err, environment.ErrNoCandidate) {
@@ -36,15 +32,14 @@ func addWhoamiCommand(root *cobra.Command, factories envFactories) {
 				return err
 			}
 
-			status := "unknown"
 			view, err := manager.Inspect(cmd.Context(), selection.Config.Name)
-			if err == nil {
-				status = string(view.Info.Status)
+			if err != nil {
+				return fmt.Errorf("inspect selected environment %s: %w", selection.Config.Name, err)
 			}
 			cfg := selection.Config
 			_, err = fmt.Fprintf(cmd.OutOrStdout(),
 				"name: %s\nid: %s\nroot directory: %s\nworking directory: %s\nselection: %s\nsandbox status: %s\nagent: %s\nprovider: %s\nimage: %s\nnetwork: %s\n",
-				cfg.Name, cfg.ID, cfg.Directory, selection.WorkDir, selection.Source, status,
+				cfg.Name, cfg.ID, cfg.Directory, selection.WorkDir, selection.Source, view.Info.Status,
 				cfg.Agent.Type, cfg.Sandbox.Provider, cfg.Sandbox.Image, cfg.Sandbox.Network)
 			return err
 		},

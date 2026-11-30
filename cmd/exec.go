@@ -113,15 +113,11 @@ func resolveCommandSelection(factories envFactories, cmd *cobra.Command, nameArg
 	if err != nil {
 		return environment.Selection{}, err
 	}
-	global, _, err := loadGlobalConfig(factories)
+	global, _, manager, err := loadGlobalConfigAndManager(factories)
 	if err != nil {
 		return environment.Selection{}, err
 	}
-	manager, err := factories.manager()
-	if err != nil {
-		return environment.Selection{}, err
-	}
-	resolver := &environment.Resolver{Store: manager.Store}
+	resolver := &environment.Resolver{Store: manager.Store, ActiveProvider: manager.ActiveProvider}
 	override := environmentOverride(cmd)
 
 	if len(nameArgs) == 1 {

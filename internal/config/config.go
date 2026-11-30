@@ -26,8 +26,8 @@ var (
 	ErrUnsupportedVersion = errors.New("unsupported config version")
 )
 
-// Defaults are creation-time preferences. They are prompts' pre-filled values,
-// not environment settings and not proof that a provider is executable.
+// Defaults are creation-time preferences. Provider is the global active
+// provider (ADR-0010); agent, image, and network pre-fill creation prompts.
 type Defaults struct {
 	Provider string `json:"provider"`
 	Agent    string `json:"agent"`

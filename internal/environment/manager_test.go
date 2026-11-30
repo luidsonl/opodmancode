@@ -276,11 +276,102 @@ func TestRemoveRejectsContainerWithMismatchedEnvironmentLabels(t *testing.T) {
 	}
 }
 
-func TestDockerPreferenceFailsExplicitly(t *testing.T) {
-	manager, _, _ := testManager(t)
+func TestCreateRejectsLegacyNameWithoutOverwriting(t *testing.T) {
+	manager, provider, _ := testManager(t)
+	legacy := `{"version":2,"id":"legacy","name":"old_otter","agent":{"type":"opencode"},"sandbox":{"provider":"podman","image":"debian:12-slim","container_name":"opodmancode-old_otter"},"state_volume":"opodmancode-legacy-state","mounts":[]}`
+	path := filepath.Join(manager.Store.Dir, "old_otter.json")
+	if err := os.MkdirAll(manager.Store.Dir, 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatalf("write legacy: %v", err)
+	}
+
+	_, err := manager.Create(context.Background(), CreateOptions{
+		Name: "old_otter", Directory: t.TempDir(), Agent: "opencode", Provider: "podman", Image: image.Debian, Network: "default",
+	})
+	if err == nil || !strings.Contains(err.Error(), "legacy state-volume config") || !strings.Contains(err.Error(), "choose a different name") {
+		t.Fatalf("create error = %v, want legacy-name rejection", err)
+	}
+	if provider.creates != 0 {
+		t.Fatalf("creates = %d, want 0", provider.creates)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read legacy: %v", err)
+	}
+	if string(got) != legacy {
+		t.Fatalf("legacy config was modified: %q", string(got))
+	}
+}
+
+func TestCreateInactiveProviderIsBlockedBeforeSandboxChanges(t *testing.T) {
+	manager, provider, _ := testManager(t)
 	if _, err := manager.Create(context.Background(), CreateOptions{
 		Directory: t.TempDir(), Agent: "opencode", Provider: "docker", Image: image.Debian,
-	}); err == nil || !strings.Contains(err.Error(), "no Docker adapter") {
-		t.Fatalf("docker error = %v, want explicit unsupported error", err)
+	}); !errors.Is(err, ErrProviderBlocked) {
+		t.Fatalf("docker error = %v, want ErrProviderBlocked", err)
+	}
+	if provider.creates != 0 || len(provider.sandboxes) != 0 {
+		t.Fatalf("blocked create touched provider: %d creates, %v sandboxes", provider.creates, provider.sandboxes)
+	}
+	configs, err := manager.Store.List()
+	if err != nil {
+		t.Fatalf("list configs: %v", err)
+	}
+	if len(configs) != 0 {
+		t.Fatalf("blocked create saved configs: %v", configs)
+	}
+}
+
+func seedInactiveEnvironment(t *testing.T, manager *Manager, name, dir string) *Config {
+	t.Helper()
+	cfg, err := New(name, dir, "opencode", "docker", image.Debian, "default")
+	if err != nil {
+		t.Fatalf("new config: %v", err)
+	}
+	if err := manager.Store.Save(cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+	return cfg
+}
+
+func TestManagerGetListAndLifecycleBlockInactiveProvider(t *testing.T) {
+	manager, provider, _ := testManager(t)
+	manager.ActiveProvider = "podman"
+	dir := t.TempDir()
+	cfg := seedInactiveEnvironment(t, manager, "brave_panda", dir)
+
+	if _, err := manager.Get(cfg.Name); !errors.Is(err, ErrProviderBlocked) {
+		t.Fatalf("get error = %v, want ErrProviderBlocked", err)
+	}
+	views, err := manager.List(context.Background())
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(views) != 0 {
+		t.Fatalf("inactive environment was listed: %v", views)
+	}
+	covering, err := manager.ListForDirectory(context.Background(), dir)
+	if err != nil {
+		t.Fatalf("list for directory: %v", err)
+	}
+	if len(covering) != 0 {
+		t.Fatalf("inactive environment was listed for directory: %v", covering)
+	}
+	if _, _, err := manager.EnsureRunning(context.Background(), cfg.Name); !errors.Is(err, ErrProviderBlocked) {
+		t.Fatalf("ensure error = %v, want ErrProviderBlocked", err)
+	}
+	if err := manager.Start(context.Background(), cfg.Name); !errors.Is(err, ErrProviderBlocked) {
+		t.Fatalf("start error = %v, want ErrProviderBlocked", err)
+	}
+	if err := manager.Remove(context.Background(), cfg.Name); !errors.Is(err, ErrProviderBlocked) {
+		t.Fatalf("remove error = %v, want ErrProviderBlocked", err)
+	}
+	if provider.creates != 0 || len(provider.removes) != 0 {
+		t.Fatalf("blocked operations touched provider: creates=%d removes=%v", provider.creates, provider.removes)
+	}
+	if _, err := manager.Store.Load(cfg.Name); err != nil {
+		t.Fatalf("blocked operations removed config: %v", err)
 	}
 }

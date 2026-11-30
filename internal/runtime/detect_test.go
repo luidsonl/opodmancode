@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestDetectWithPrefersPodmanAndReportsDocker(t *testing.T) {
+func TestDetectWithProbesPodmanThenDocker(t *testing.T) {
 	var probed []string
 	lookPath := func(name string) (string, error) {
 		probed = append(probed, name)
@@ -21,60 +21,69 @@ func TestDetectWithPrefersPodmanAndReportsDocker(t *testing.T) {
 	}
 
 	report := DetectWith(context.Background(), lookPath, version)
-
-	if len(probed) < 2 || probed[0] != string(Podman) {
-		t.Fatalf("probe order = %v, want podman first", probed)
+	if len(probed) < 2 || probed[0] != string(Podman) || probed[1] != string(Docker) {
+		t.Fatalf("probe order = %v, want podman then docker", probed)
 	}
-	selected, ok := report.Selected()
-	if !ok || selected.Name != Podman {
-		t.Fatalf("selected = %+v, ok = %v, want podman", selected, ok)
-	}
-	if selected.Version != "podman version 5.0.0" {
-		t.Fatalf("podman version = %q", selected.Version)
-	}
-	if !report.Docker.Installed {
-		t.Fatal("expected docker to be reported as installed")
-	}
-	if err := report.Error(); err != nil {
-		t.Fatalf("report error = %v, want nil", err)
+	if report.Podman.Version != "podman version 5.0.0" || report.Docker.Version != "Docker version 27.0.0" {
+		t.Fatalf("report = %+v", report)
 	}
 }
 
-func TestDetectWithDockerOnlyDoesNotFallBack(t *testing.T) {
+func TestErrorForActiveRequiresActiveRuntimeNoFallback(t *testing.T) {
 	lookPath := func(name string) (string, error) {
 		if name == string(Docker) {
 			return "/usr/bin/docker", nil
 		}
 		return "", exec.ErrNotFound
 	}
-	version := func(_ context.Context, _ string) (string, error) {
-		return "Docker version 27.0.0", nil
-	}
-
+	version := func(context.Context, string) (string, error) { return "Docker version 27.0.0", nil }
 	report := DetectWith(context.Background(), lookPath, version)
-	if _, ok := report.Selected(); ok {
-		t.Fatal("docker must not be selected as a provider")
+
+	err := report.ErrorForActive(Podman)
+	if err == nil || !strings.Contains(err.Error(), "podman is the active provider") || !strings.Contains(err.Error(), "not selectable") {
+		t.Fatalf("podman active error = %v", err)
 	}
-	err := report.Error()
-	if err == nil || !strings.Contains(err.Error(), "unsupported") {
-		t.Fatalf("error = %v, want unsupported-docker message", err)
+	if err := report.ErrorForActive(Docker); err != nil {
+		t.Fatalf("docker active error = %v, want nil", err)
 	}
 }
 
-func TestDetectWithNoRuntimeGivesActionableError(t *testing.T) {
+func TestErrorForActiveDockerMissingReportsPodmanDiagnosticOnly(t *testing.T) {
+	lookPath := func(name string) (string, error) {
+		if name == string(Podman) {
+			return "/usr/bin/podman", nil
+		}
+		return "", exec.ErrNotFound
+	}
+	version := func(context.Context, string) (string, error) { return "podman version 5.0.0", nil }
+	report := DetectWith(context.Background(), lookPath, version)
+
+	err := report.ErrorForActive(Docker)
+	if err == nil || !strings.Contains(err.Error(), "docker is the active provider") || !strings.Contains(err.Error(), "podman is installed") {
+		t.Fatalf("docker active error = %v", err)
+	}
+	if diag := report.DiagnosticForInactive(Docker); !strings.Contains(diag, "podman is installed") {
+		t.Fatalf("diagnostic = %q", diag)
+	}
+}
+
+func TestErrorForActiveNoRuntimeGivesActionableError(t *testing.T) {
 	lookPath := func(string) (string, error) { return "", exec.ErrNotFound }
 	version := func(context.Context, string) (string, error) { return "", nil }
-
 	report := DetectWith(context.Background(), lookPath, version)
-	err := report.Error()
-	if err == nil || !strings.Contains(err.Error(), "podman is required") {
-		t.Fatalf("error = %v, want podman requirement", err)
+	err := report.ErrorForActive(Podman)
+	if err == nil || !strings.Contains(err.Error(), "podman is the active provider") {
+		t.Fatalf("error = %v", err)
 	}
 }
 
-func TestPreferredRuntimeIsPodman(t *testing.T) {
-	var report Report
-	if report.Preferred() != Podman {
-		t.Fatalf("preferred = %q, want podman", report.Preferred())
+func TestErrorForActiveRejectsUnsupportedName(t *testing.T) {
+	report := DetectWith(context.Background(),
+		func(string) (string, error) { return "/usr/bin/podman", nil },
+		func(context.Context, string) (string, error) { return "podman version 5.0.0", nil },
+	)
+	err := report.ErrorForActive(Name("containerd"))
+	if err == nil || !strings.Contains(err.Error(), "unsupported active provider") {
+		t.Fatalf("unsupported active error = %v", err)
 	}
 }
