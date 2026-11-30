@@ -166,7 +166,7 @@ func newCmdTestDeps(t *testing.T) *cmdTestDeps {
 		providers:    func() (*registry.Registry[sandbox.SandboxProvider], error) { return providers, nil },
 	}
 	factories.manager = func() (*environment.Manager, error) {
-		cfg, _, err := loadGlobalConfig(factories)
+		cfg, _, err := loadGlobalConfig(factories, context.Background())
 		if err != nil {
 			return nil, err
 		}
@@ -226,7 +226,7 @@ func singleEnvironment(t *testing.T, deps *cmdTestDeps) *environment.Config {
 
 func storedGlobalConfig(t *testing.T, deps *cmdTestDeps) *config.Config {
 	t.Helper()
-	cfg, _, err := loadGlobalConfig(deps.factories)
+	cfg, _, err := loadGlobalConfig(deps.factories, context.Background())
 	if err != nil {
 		t.Fatalf("load global config: %v", err)
 	}
@@ -820,5 +820,60 @@ func TestCreationFlagsSkipPrompts(t *testing.T) {
 	}
 	if out.Len() != 0 {
 		t.Fatalf("flags did not skip prompts: %q", out.String())
+	}
+}
+
+func TestAutoProviderResolvesToDockerOnDockerOnlyHost(t *testing.T) {
+	deps := newCmdTestDeps(t)
+	deps.factories.runtimeProbe = func(context.Context) runtime.Report {
+		return runtime.Report{Docker: runtime.Status{Name: runtime.Docker, Installed: true, Path: "/usr/bin/docker"}}
+	}
+	// Fresh config (no config file) should resolve auto to docker.
+	out := mustExecute(t, deps, "", "config")
+	if !strings.Contains(out, "provider: docker") {
+		t.Fatalf("config output = %q, want docker default on docker-only host", out)
+	}
+	project := makeProject(t, "project")
+	mustExecute(t, deps, "", "env", "create", project, "--name", "curious_otter")
+	cfg := singleEnvironment(t, deps)
+	if cfg.Sandbox.Provider != "docker" {
+		t.Fatalf("created provider = %q, want docker", cfg.Sandbox.Provider)
+	}
+	if _, ok := deps.dockerProvider.sandboxes[environment.ContainerName("curious_otter")]; !ok {
+		t.Fatalf("expected docker provider to own the created container")
+	}
+	if len(deps.provider.sandboxes) != 0 {
+		t.Fatalf("podman provider should not be used on docker-only host: %+v", deps.provider.sandboxes)
+	}
+}
+
+func TestAutoProviderResolvesToPodmanOnPodmanOnlyHost(t *testing.T) {
+	deps := newCmdTestDeps(t)
+	deps.factories.runtimeProbe = func(context.Context) runtime.Report {
+		return runtime.Report{Podman: runtime.Status{Name: runtime.Podman, Installed: true, Path: "/usr/bin/podman"}}
+	}
+	out := mustExecute(t, deps, "", "config")
+	if !strings.Contains(out, "provider: podman") {
+		t.Fatalf("config output = %q, want podman default on podman-only host", out)
+	}
+	project := makeProject(t, "project")
+	mustExecute(t, deps, "", "env", "create", project, "--name", "curious_otter")
+	cfg := singleEnvironment(t, deps)
+	if cfg.Sandbox.Provider != "podman" {
+		t.Fatalf("created provider = %q, want podman", cfg.Sandbox.Provider)
+	}
+}
+
+func TestConfigProviderAutoPersistsConcreteProvider(t *testing.T) {
+	deps := newCmdTestDeps(t)
+	deps.factories.runtimeProbe = func(context.Context) runtime.Report {
+		return runtime.Report{Docker: runtime.Status{Name: runtime.Docker, Installed: true, Path: "/usr/bin/docker"}}
+	}
+	out := mustExecute(t, deps, "", "config", "provider", "auto")
+	if !strings.Contains(out, "provider: docker") {
+		t.Fatalf("auto resolve output = %q, want docker", out)
+	}
+	if got := storedGlobalConfig(t, deps).Defaults.Provider; got != "docker" {
+		t.Fatalf("persisted provider = %q, want docker", got)
 	}
 }

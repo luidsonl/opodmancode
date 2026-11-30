@@ -87,3 +87,24 @@ func TestErrorForActiveRejectsUnsupportedName(t *testing.T) {
 		t.Fatalf("unsupported active error = %v", err)
 	}
 }
+
+func TestResolveAutoPrefersPodmanThenDocker(t *testing.T) {
+	report := Report{Podman: Status{Name: Podman, Installed: true}, Docker: Status{Name: Docker, Installed: true}}
+	got, err := report.ResolveAuto()
+	if err != nil || got != Podman {
+		t.Fatalf("ResolveAuto() = %q, %v, want podman", got, err)
+	}
+
+	report = Report{Docker: Status{Name: Docker, Installed: true}}
+	got, err = report.ResolveAuto()
+	if err != nil || got != Docker {
+		t.Fatalf("ResolveAuto() = %q, %v, want docker", got, err)
+	}
+}
+
+func TestResolveAutoFailsWhenNoRuntimeInstalled(t *testing.T) {
+	_, err := (Report{}).ResolveAuto()
+	if err == nil || !strings.Contains(err.Error(), "no supported container runtime found") {
+		t.Fatalf("ResolveAuto() error = %v", err)
+	}
+}

@@ -16,5 +16,107 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Go vet
+        run: go vet ./...
+      - name: Build binary
+        run: go build -o opodmancode .
+      - name: Smoke test CLI
+        run: |
+          set -euo pipefail
+          ./opodmancode --help >/dev/null
+          ./opodmancode version
+          ./opodmancode config --help >/dev/null
+          ./opodmancode env --help >/dev/null
       - name: Unit tests
         run: go test ./...
+
+  integration-docker:
+    runs-on: ubuntu-latest
+    needs: unit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Pull supported test image
+        run: docker pull debian:12-slim
+      - name: Docker integration tests
+        run: go test -count=1 -tags='integration docker' ./...
+
+  smoke-docker-only:
+    runs-on: ubuntu-latest
+    needs: unit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Hide Podman to simulate Docker-only host
+        run: |
+          set -euo pipefail
+          if command -v podman >/dev/null 2>&1; then
+            sudo mv "$(command -v podman)" /usr/local/bin/podman.hidden
+          fi
+          ! command -v podman >/dev/null 2>&1
+          command -v docker >/dev/null 2>&1
+      - name: Pull supported test image
+        run: docker pull debian:12-slim
+      - name: Build binary
+        run: go build -o opodmancode .
+      - name: Validate auto resolves to Docker and creates env
+        run: |
+          set -euo pipefail
+          ./opodmancode --help >/dev/null
+          ./opodmancode version
+          cfg="$(./opodmancode config)"
+          echo "$cfg"
+          echo "$cfg" | grep '^provider: docker$'
+          project="$(mktemp -d /tmp/opodmancode-docker-only-XXXXXX)"
+          ./opodmancode env create "$project" --name docker_auto --agent opencode --image debian:12-slim --network default
+          ./opodmancode env ls "$project" | tee /tmp/env-ls.txt
+          grep 'docker_auto' /tmp/env-ls.txt
+          grep 'docker' /tmp/env-ls.txt
+          ./opodmancode env rm docker_auto --force
+
+  smoke-podman-only:
+    runs-on: ubuntu-latest
+    needs: unit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install Podman and hide Docker to simulate Podman-only host
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y podman
+          if command -v docker >/dev/null 2>&1; then
+            sudo mv "$(command -v docker)" /usr/local/bin/docker.hidden
+          fi
+          if [ -S /var/run/docker.sock ]; then
+            sudo mv /var/run/docker.sock /var/run/docker.sock.hidden
+          fi
+          ! command -v docker >/dev/null 2>&1
+          command -v podman >/dev/null 2>&1
+      - name: Pull supported test image
+        run: podman pull debian:12-slim
+      - name: Build binary
+        run: go build -o opodmancode .
+      - name: Validate auto resolves to Podman and creates env
+        run: |
+          set -euo pipefail
+          ./opodmancode --help >/dev/null
+          ./opodmancode version
+          cfg="$(./opodmancode config)"
+          echo "$cfg"
+          echo "$cfg" | grep '^provider: podman$'
+          project="$(mktemp -d /tmp/opodmancode-podman-only-XXXXXX)"
+          ./opodmancode env create "$project" --name podman_auto --agent opencode --image debian:12-slim --network default
+          ./opodmancode env ls "$project" | tee /tmp/env-ls.txt
+          grep 'podman_auto' /tmp/env-ls.txt
+          grep 'podman' /tmp/env-ls.txt
+          ./opodmancode env rm podman_auto --force

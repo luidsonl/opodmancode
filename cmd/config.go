@@ -16,7 +16,7 @@ func addConfigCommands(root *cobra.Command, factories envFactories) {
 		Short: "Show or update global creation defaults",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, _, err := loadGlobalConfig(factories)
+			cfg, _, err := loadGlobalConfig(factories, cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -25,7 +25,7 @@ func addConfigCommands(root *cobra.Command, factories envFactories) {
 	}
 
 	configCmd.AddCommand(
-		newDefaultCommand(factories, "provider", []string{"podman", "docker"}, func(d *config.Defaults, value string) { d.Provider = value }),
+		newDefaultCommand(factories, "provider", []string{"auto", "podman", "docker"}, func(d *config.Defaults, value string) { d.Provider = value }),
 		newDefaultCommand(factories, "agent", []string{"opencode"}, func(d *config.Defaults, value string) { d.Agent = value }),
 		newDefaultCommand(factories, "image", image.Supported(), func(d *config.Defaults, value string) { d.Image = value }),
 		newDefaultCommand(factories, "network", []string{"default", "host"}, func(d *config.Defaults, value string) { d.Network = value }),
@@ -43,14 +43,22 @@ func newDefaultCommand(factories envFactories, name string, allowed []string, se
 			if err := validateChoice(name, args[0], allowed); err != nil {
 				return err
 			}
-			cfg, _, err := loadGlobalConfig(factories)
+			cfg, _, err := loadGlobalConfig(factories, cmd.Context())
 			if err != nil {
 				return err
 			}
 			next := cfg.Defaults
 			set(&next, args[0])
 			if name == "provider" {
-				if err := detectRuntime(factories, cmd.Context()).ErrorForActive(runtime.Name(next.Provider)); err != nil {
+				report := detectRuntime(factories, cmd.Context())
+				if next.Provider == "auto" {
+					resolved, err := report.ResolveAuto()
+					if err != nil {
+						return err
+					}
+					next.Provider = string(resolved)
+				}
+				if err := report.ErrorForActive(runtime.Name(next.Provider)); err != nil {
 					return err
 				}
 				providerRegistry, err := providersFromFactories(factories)

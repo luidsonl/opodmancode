@@ -45,7 +45,8 @@ type Config struct {
 	unknown map[string]json.RawMessage
 }
 
-// New returns a valid global config with documented defaults.
+// New returns a valid global config with documented defaults. Provider defaults to
+// podman as a concrete fallback; loadGlobalConfig resolves auto for fresh configs.
 func New() *Config {
 	return &Config{
 		Version: Version,

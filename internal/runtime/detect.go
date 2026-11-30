@@ -96,6 +96,18 @@ func (r Report) DiagnosticForInactive(active Name) string {
 	return fmt.Sprintf("%s is installed but not selectable while %s is the active provider", other, active)
 }
 
+// ResolveAuto picks the preferred concrete provider for auto selection:
+// Podman if installed, else Docker if installed, else an actionable error.
+func (r Report) ResolveAuto() (Name, error) {
+	if r.Podman.Installed {
+		return Podman, nil
+	}
+	if r.Docker.Installed {
+		return Docker, nil
+	}
+	return "", fmt.Errorf("no supported container runtime found on PATH; install podman or docker, or set `config provider podman|docker` after installing one")
+}
+
 func probe(ctx context.Context, name Name, lookPath LookPathFunc, version VersionFunc) Status {
 	path, err := lookPath(string(name))
 	if err != nil {

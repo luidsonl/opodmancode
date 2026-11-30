@@ -45,7 +45,7 @@ func newEnvFactories() envFactories {
 		if err != nil {
 			return nil, err
 		}
-		global, _, err := loadGlobalConfig(factories)
+		global, _, err := loadGlobalConfig(factories, context.Background())
 		if err != nil {
 			return nil, err
 		}
@@ -78,7 +78,7 @@ func newProviderRegistry() (*registry.Registry[sandbox.SandboxProvider], error) 
 	return providers, nil
 }
 
-func loadGlobalConfig(factories envFactories) (*config.Config, bool, error) {
+func loadGlobalConfig(factories envFactories, ctx context.Context) (*config.Config, bool, error) {
 	if factories.configPath == nil {
 		return nil, false, errors.New("config path is not configured")
 	}
@@ -88,7 +88,17 @@ func loadGlobalConfig(factories envFactories) (*config.Config, bool, error) {
 	}
 	cfg, err := config.Load(path)
 	if errors.Is(err, config.ErrNotInitialized) {
-		return config.New(), false, nil
+		cfg = config.New()
+		report := detectRuntime(factories, ctx)
+		resolved, resolveErr := report.ResolveAuto()
+		if resolveErr != nil {
+			return nil, false, resolveErr
+		}
+		cfg.Defaults.Provider = string(resolved)
+		if saveErr := saveGlobalConfig(factories, cfg); saveErr != nil {
+			return nil, false, saveErr
+		}
+		return cfg, true, nil
 	}
 	if err != nil {
 		return nil, false, err
@@ -111,7 +121,7 @@ func saveGlobalConfig(factories envFactories, cfg *config.Config) error {
 // manager enforcement. Without this, a provider switch between the two loads
 // could let selection and lifecycle checks disagree about the active provider.
 func loadGlobalConfigAndManager(factories envFactories) (*config.Config, bool, *environment.Manager, error) {
-	cfg, exists, err := loadGlobalConfig(factories)
+	cfg, exists, err := loadGlobalConfig(factories, context.Background())
 	if err != nil {
 		return nil, false, nil, err
 	}

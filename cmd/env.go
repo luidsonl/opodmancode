@@ -219,7 +219,7 @@ func addEnvCommands(root *cobra.Command, factories envFactories) {
 			if err := manager.Remove(cmd.Context(), args[0]); err != nil {
 				return err
 			}
-			global, exists, err := loadGlobalConfig(factories)
+			global, exists, err := loadGlobalConfig(factories, cmd.Context())
 			if err != nil {
 				return err
 			}
