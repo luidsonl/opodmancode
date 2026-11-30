@@ -14,8 +14,8 @@ Hard rules:
 - Never make a lasting, hard-to-reverse choice silently. Write an ADR using the template before proceeding, and update the owning artifact in the same change.
 - Keep code, requirements, design, tasks, and ADRs consistent.
 - Mark a task `[x]` only when its done condition and every listed U/I verification id pass.
-- Add automated unit tests with each task wherever behavior is testable without Podman; justify in the task report when a test is not practical.
-- Keep Podman integration tests separate and gated; never treat them as part of the normal unit suite.
+- Add automated unit tests with each task wherever behavior is testable without Podman or Docker; justify in the task report when a test is not practical.
+- Keep Podman and Docker integration tests separate and gated; never treat them as part of the normal unit suite.
 - Do not introduce unsupported agents/providers, disposable containers, silent recreation, unowned-container operations, implicit mounts, implicit credentials, or network claims without enforcement.
 
 Use `/sdd.status` before choosing work and `/sdd.review` after changes. If a request conflicts with these rules, explain the conflict and stop.

@@ -2,16 +2,16 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Accepted — directory launcher redesign |
+| Status | Accepted — directory launcher with active-provider isolation |
 | Role in SDD | **What / why** artifact. Design is in `SDD.md`; ordered work is in `tasks.md`. |
 
 Requirements use EARS form: `WHEN <event/condition> THE SYSTEM SHALL <behavior>`. IDs match the traceability matrix in `SDD.md` §7. Implementation detail belongs in `SDD.md`, not here.
 
 ## Scope
 
-A Go CLI that opens AI coding agents in persistent, isolated development environments. v1 supports OpenCode as the agent and Podman as the sandbox provider. A canonical host directory is a **volume scope**: it may have several environments, each with its own persistent container. `opodmancode PATH` reopens the last-used environment for that directory or creates one on first use.
+A Go CLI that opens AI coding agents in persistent, isolated development environments. v1 supports OpenCode as the agent and Podman or Docker as the sandbox provider. The global config selects one active provider; environments of the inactive provider remain stored but are not selectable. A canonical host directory is a **volume scope**: it may have several environments, each with its own persistent container. `opodmancode PATH` reopens the last-used active-provider environment for that directory or creates one on first use.
 
-**Out of scope:** Docker as an executable provider; other agents/providers; disposable containers; host credential sharing; state volumes and container recreation; network policy, `ports`, or outbound enforcement; writing to or deleting files in the host project directory.
+**Out of scope:** other agents/providers; disposable containers; host credential sharing; state volumes and container recreation; network policy, `ports`, or outbound enforcement; writing to or deleting files in the host project directory.
 
 ## Requirements
 
@@ -46,10 +46,10 @@ Verified by U-07, U-08, U-13, I-07, I-08, I-11, I-14; v1 makes no network restri
 - WHEN a new environment is needed and a TTY is present, THE SYSTEM SHALL prompt for agent, image, and network mode with global defaults pre-filled.
 - WHEN creation flags are supplied, THE SYSTEM SHALL skip the corresponding prompts.
 - WHEN no TTY is present, THE SYSTEM SHALL use global defaults without prompting.
-- WHEN an unsupported provider preference is selected, THE SYSTEM SHALL fail explicitly before creating a container.
+- WHEN `--provider` differs from the active provider, THE SYSTEM SHALL fail explicitly before creating a container and SHALL NOT switch the active provider.
 - WHEN no name is supplied, THE SYSTEM SHALL generate a unique adjective-plus-animal name and SHALL accept `--name` as an override.
 
-Verified by U-10, U-13, U-14, U-16; storage decision is recorded in ADR-0006, ADR-0007 and ADR-0008.
+Verified by U-10, U-13, U-14, U-16, U-18; storage decision is recorded in ADR-0006, ADR-0007, ADR-0008 and ADR-0010.
 
 ### R-05 — CLI surface
 
@@ -58,28 +58,29 @@ Verified by U-10, U-13, U-14, U-16; storage decision is recorded in ADR-0006, AD
 - WHEN a user invokes a documented command, THE SYSTEM SHALL accept it in interactive and non-interactive forms.
 - WHEN `--env` is supplied, THE SYSTEM SHALL use that environment for the command only.
 - WHEN `env use NAME [PATH]` is invoked, THE SYSTEM SHALL change the environment used for that canonical directory and report the new selection.
-- WHEN `env ls [PATH]` or its alias `env list [PATH]` is invoked, THE SYSTEM SHALL list the environments covering that directory (or all environments when no path is given) and mark the one in use with a visible `current` indicator.
-- WHEN `--env` is supplied to `env ls/list`, THE SYSTEM SHALL mark that override as `current` for the command only.
+- WHEN `env ls [PATH]` or its alias `env list [PATH]` is invoked, THE SYSTEM SHALL list active-provider environments covering that directory (or all active-provider environments when no path is given) and mark the one in use with a visible `current` indicator.
+- WHEN `--env` is supplied to `env ls/list`, THE SYSTEM SHALL mark that override as `current` for the command only if it belongs to the active provider.
 - WHEN `whoami [PATH]` is invoked, THE SYSTEM SHALL report the selected environment, its name, root directory, mapped workdir, selection source, and sandbox status.
 - THE SYSTEM SHALL expose `env rm NAME` and its alias `env remove NAME` for explicit environment removal, asking the user to type `yes`; `--force` SHALL skip that prompt for non-interactive use.
 - THE SYSTEM SHALL NOT register `init`, `setup`, `auth`, `completion`, `volumes`, `env recreate`, `env current`, or `ports`.
 
-Verified by U-10, U-15, U-17; `ports` remains absent under ADR-0005.
+Verified by U-10, U-15, U-17, U-18; `ports` remains absent under ADR-0005.
 
 ### R-06 — Covering-directory environment selection
 
-- WHEN a directory has environments, THE SYSTEM SHALL reopen the last-used one for that directory unless an override is supplied.
-- WHEN no environment is rooted at a directory but one covers an ancestor, THE SYSTEM SHALL select the environment from the deepest covering directory and map the target into `/workspace`.
-- WHEN several environments cover the deepest scope and no default is stored, THE SYSTEM SHALL list the candidates, leave no `current` row, and require `env use NAME [PATH]` instead of guessing.
-- WHEN `env use NAME [PATH]` is invoked, THE SYSTEM SHALL persist that choice as the last-used environment for the canonical directory, provided NAME covers it.
+- WHEN a directory has environments, THE SYSTEM SHALL reopen the last-used active-provider environment for that directory unless an override is supplied.
+- WHEN no environment is rooted at a directory but one covers an ancestor, THE SYSTEM SHALL select the active-provider environment from the deepest covering directory and map the target into `/workspace`.
+- WHEN several active-provider environments cover the deepest scope and no default is stored, THE SYSTEM SHALL list the candidates, leave no `current` row, and require `env use NAME [PATH]` instead of guessing.
+- WHEN `env use NAME [PATH]` is invoked, THE SYSTEM SHALL persist that choice as the last-used environment for the canonical directory, provided NAME covers it and belongs to the active provider.
 - WHEN `env use NAME [PATH]` is invoked, THE SYSTEM SHALL NOT create, start, stop, or restart any sandbox.
 - WHEN a launch selects an environment, THE SYSTEM SHALL record that choice as the last-used environment for the canonical target directory.
 - WHEN `--env` overrides selection, THE SYSTEM SHALL NOT mutate the stored last-used pointer.
-- WHEN a stored pointer is stale, THE SYSTEM SHALL report an actionable error and SHALL NOT silently select another environment; `env ls/list` SHALL still print the available candidates before returning that error.
-- WHEN no environment covers a directory, THE SYSTEM SHALL create one for that directory or report that clearly, and SHALL NOT fall back to an unrelated environment.
-- WHEN covering environments are listed, THE SYSTEM SHALL mark the selected one as `current` without modifying the stored selection.
+- WHEN a stored pointer or explicit name refers to an inactive-provider environment, THE SYSTEM SHALL report an actionable blocked-provider error and SHALL NOT silently select another environment.
+- WHEN a stored pointer is stale, THE SYSTEM SHALL report an actionable error and SHALL NOT silently select another environment; `env ls/list` SHALL still print the available active-provider candidates before returning that error.
+- WHEN no active-provider environment covers a directory, THE SYSTEM SHALL create one for that directory or report that clearly, and SHALL NOT fall back to an unrelated environment.
+- WHEN covering environments are listed, THE SYSTEM SHALL mark the selected active-provider one as `current` without modifying the stored selection.
 
-Verified by U-02, U-03, U-13, U-15, U-17; ADR-0008 records the precedence.
+Verified by U-02, U-03, U-13, U-15, U-17, U-18; ADR-0008 records precedence and ADR-0010 records active-provider isolation.
 
 ### R-07 — SandboxProvider contract
 
@@ -90,15 +91,15 @@ Verified by U-02, U-03, U-13, U-15, U-17; ADR-0008 records the precedence.
 
 Verified by U-04; the contract has no network-rule field (ADR-0005).
 
-### R-08 — Podman adapter and ownership
+### R-08 — Podman/Docker adapters and ownership
 
-- WHEN Podman is used, THE SYSTEM SHALL invoke its CLI through `os/exec`, prefer rootless operation, and verify availability before lifecycle actions.
+- WHEN Podman or Docker is used, THE SYSTEM SHALL invoke its CLI through `os/exec` and verify availability before lifecycle actions.
 - WHEN a managed container is created, THE SYSTEM SHALL label it with `app=opodmancode`, `managed-by=opodmancode`, `environment-id`, `environment-name`, and version.
 - WHEN the optional host network mode is selected, THE SYSTEM SHALL pass `--network host` at creation.
 - WHEN discovering containers, THE SYSTEM SHALL use labels and SHALL NOT stop, modify, or remove unrelated containers.
 - WHEN a labelled container's identity differs from the environment config, THE SYSTEM SHALL return an ownership mismatch error and SHALL NOT create, start, stop, or remove it.
 
-Verified by U-12, U-16, I-01…I-06, I-11, I-12, I-14.
+Verified by U-12, U-16, U-19, I-01…I-06, I-11, I-12, I-14 and provider-gated Docker integration.
 
 ### R-09 — Agent contract and OpenCode
 
@@ -153,7 +154,7 @@ Verified by U-01, U-13, U-14 and code review; legacy `network` and `state_volume
 
 ### R-15 — Process execution
 
-- WHEN invoking Podman or an agent, THE SYSTEM SHALL pass argv slices to `os/exec`, never build shell strings, and never use `sh -c`.
+- WHEN invoking Podman, Docker, or an agent, THE SYSTEM SHALL pass argv slices to `os/exec`, never build shell strings, and never use `sh -c`.
 - WHEN a session is interactive, THE SYSTEM SHALL forward stdin/stdout/stderr and TTY and handle signals and context cancellation.
 - WHEN a process fails, THE SYSTEM SHALL return a meaningful error.
 
@@ -175,10 +176,11 @@ Verified by U-10, U-11, U-14 and failure-path review in `SDD.md` §4.8.
 
 ### R-18 — Verification strategy
 
-- WHEN unit tests run, THE SYSTEM SHALL require no Podman installation.
+- WHEN unit tests run, THE SYSTEM SHALL require no Podman or Docker installation.
 - WHEN Podman integration tests run, THE SYSTEM SHALL gate them separately and cover persistence, reuse, directory mounts, ownership, network mode, and container-only removal.
+- WHEN Docker integration tests run, THE SYSTEM SHALL gate them separately and cover the same core lifecycle/ownership guarantees for the Docker adapter.
 
-Verified by U-01…U-08, U-10…U-14, U-17 and I-01…I-08, I-10…I-14; no network restriction test is claimed (ADR-0005).
+Verified by U-01…U-08, U-10…U-19 and I-01…I-08, I-10…I-14 plus Docker-gated integration; no network restriction test is claimed (ADR-0005).
 
 ### R-19 — Selectable base images
 
@@ -190,28 +192,29 @@ Verified by U-06; supported set/default are recorded in ADR-0002.
 
 ### R-20 — Runtime detection
 
-- WHEN provider availability is checked, THE SYSTEM SHALL detect Podman first.
-- WHEN Docker is installed, THE SYSTEM SHALL detect and report it as an unsupported diagnostic only.
-- WHEN Podman is missing, THE SYSTEM SHALL fail with actionable guidance and SHALL NOT silently fall back to Docker, even if Docker is stored as a preference.
+- WHEN provider availability is checked, THE SYSTEM SHALL detect Podman and Docker and identify the active provider's runtime.
+- WHEN the active provider's runtime is missing, THE SYSTEM SHALL fail with actionable guidance and SHALL NOT fall back to the inactive runtime.
+- WHEN the inactive runtime is installed, THE SYSTEM SHALL report it as diagnostic only and SHALL NOT use it to satisfy the active provider.
 
-Verified by U-11, U-14.
+Verified by U-11, U-14, U-18; ADR-0010 records active-provider isolation.
 
 ### R-22 — Global config defaults
 
-- WHEN `config` is invoked, THE SYSTEM SHALL display the effective provider, agent, image, and network defaults.
+- WHEN `config` is invoked, THE SYSTEM SHALL display the effective active provider, agent, image, and network defaults.
 - WHEN `config provider|agent|image|network` is invoked, THE SYSTEM SHALL update only global defaults.
+- WHEN `config provider podman|docker` is invoked, THE SYSTEM SHALL require that provider's runtime and SHALL reject the change before saving when it is missing.
 - WHEN a default is used for creation, THE SYSTEM SHALL validate it before creating a container.
 
-Verified by U-01, U-14, U-10; ADR-0007 records the decision.
+Verified by U-01, U-14, U-10, U-18; ADR-0007 records defaults and ADR-0010 records the active provider.
 
 ### R-23 — Creation-time network mode
 
-- WHEN an environment is created, THE SYSTEM SHALL select Podman default networking unless `--network host` is supplied.
-- WHEN host networking is selected, THE SYSTEM SHALL pass it to Podman at creation and record it in the environment config.
+- WHEN an environment is created, THE SYSTEM SHALL select the active provider's default networking unless `--network host` is supplied.
+- WHEN host networking is selected, THE SYSTEM SHALL pass it to the active provider at creation and record it in the environment config.
 - WHEN network mode needs to change, THE SYSTEM SHALL require creating another environment.
 - THE SYSTEM SHALL NOT introduce network rules, port commands, or outbound enforcement.
 
-Verified by U-13, U-14, I-12; ADR-0005 and ADR-0006 record the scope.
+Verified by U-13, U-14, I-12, D-04; ADR-0005 and ADR-0006 record the scope.
 
 ### R-24 — Environment identity and metadata
 

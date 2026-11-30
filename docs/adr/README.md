@@ -39,12 +39,15 @@ Requirements / design elements / tests affected.
 | [ADR-0004](0004-state-volumes-and-recreation.md) | State volumes and consent-gated recreation | Q-02 | Superseded by ADR-0006 |
 | [ADR-0005](0005-no-network-policy-in-v1.md) | No network policy or enforcement in v1 | Q-01 | Accepted |
 | [ADR-0006](0006-directory-environments-no-state-volume.md) | Directory-scoped environments without a state volume | Q-02 | Accepted — supersedes ADR-0004 |
-| [ADR-0007](0007-global-config-defaults.md) | Global provider preference and creation defaults | Q-06 | Accepted |
+| [ADR-0007](0007-global-config-defaults.md) | Global provider preference and creation defaults | Q-06 | Accepted (refined by ADR-0010) |
 | [ADR-0008](0008-directory-inheritance-and-names.md) | Inherited directory environments, explicit defaults, and animal names | Q-07 (refines Q-02/Q-06) | Accepted |
 | [ADR-0009](0009-in-sandbox-auth-without-auth-command.md) | In-sandbox authentication without an `auth` command | Q-04 | Accepted — supersedes ADR-0003's CLI mechanism |
+| [ADR-0010](0010-docker-provider-and-active-provider.md) | Docker provider and global active-provider isolation | New scope decision | Accepted |
 
 Notes:
 
 - ADR-0003's in-sandbox authentication principle remains active; ADR-0009 supersedes only its removed `auth` CLI command. Login happens through the agent or `shell`/`exec`.
 - ADR-0004 is retained for history and is superseded by ADR-0006; no state-volume behavior is part of v1.
+- ADR-0007 is refined by ADR-0010: the stored provider is the global active provider, Docker becomes executable, and the earlier inert-Docker behavior is superseded. Other-provider environments stay stored but are blocked from selection and operations.
+- ADR-0010 front matter says "New scope question (not in original Q-01…Q-07)"; SDD §8 assigns this as Q-08 and is authoritative for the question id. ADR-0010 links predate D-01…D-05 being cataloged in SDD §10.1.
 

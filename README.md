@@ -1,6 +1,6 @@
 # Opodman Code
 
-A Go CLI that opens AI coding agents in persistent, isolated environments tied to host directories. v1 supports **OpenCode + Podman** only.
+A Go CLI that opens AI coding agents in persistent, isolated environments tied to host directories. v1 supports **OpenCode** with **Podman or Docker** as the sandbox provider.
 
 The main workflow is intentionally short:
 
@@ -9,7 +9,7 @@ cd "$HOME/projects/myapp"
 opodmancode .
 ```
 
-On first use, Opodman Code creates a named environment for that directory and opens OpenCode inside its persistent container. Later launches reuse the same container.
+On first use, Opodman Code creates a named environment for that directory and opens OpenCode inside its persistent container. Later launches reuse the same container. The active provider is selected globally with `config provider podman|docker`; environments of the other provider stay stored but cannot be selected or operated until you switch back.
 
 ## Documentation
 
@@ -24,7 +24,7 @@ On first use, Opodman Code creates a named environment for that directory and op
 
 ## Install
 
-Requirements: Go 1.26.10+, Podman, and one supported image (`debian:12-slim` default or `alpine:3.20`).
+Requirements: Go 1.26.10+, the runtime for the provider you intend to use (`podman` or `docker`), and one supported image (`debian:12-slim` default or `alpine:3.20`). The other runtime may be installed for diagnostics, but it is never used as a fallback.
 
 ```sh
 go build -o opodmancode .
@@ -42,7 +42,9 @@ cd "$HOME/projects/myapp"
 opodmancode .
 ```
 
-With a TTY, the first launch prompts for agent, image, and network mode. Pass `--agent`, `--image`, `--network`, `--provider`, or `--name` to skip prompts; without a TTY the stored global defaults are used. Generated names look like `curious_otter` or `brave_panda`.
+With a TTY, the first launch prompts for agent, image, and network mode. Pass `--agent`, `--image`, `--network`, or `--name` to skip prompts; without a TTY the stored global defaults are used. Provider is not prompted: it comes from the global active provider. Generated names look like `curious_otter` or `brave_panda`.
+
+`--provider` is accepted on create/launch for explicitness, but it must match the active provider. A mismatch fails before any sandbox change and does not switch providers.
 
 An absolute path works from anywhere:
 
@@ -59,7 +61,7 @@ opodmancode "$HOME/projects/myapp/services/api"
 # working directory: /workspace/services/api
 ```
 
-A successful inherited launch records that choice for the child directory. If several environments cover the same directory, `env use` makes the choice explicit.
+A successful inherited launch records that choice for the child directory. If several active-provider environments cover the same directory, `env use` makes the choice explicit.
 
 ## Selecting, listing, and removing environments
 
@@ -73,16 +75,18 @@ opodmancode env use brave_panda "$HOME/projects/myapp"
 # directory /home/.../myapp now uses brave_panda
 ```
 
-`env ls PATH` (alias: `env list PATH`) lists every environment that covers that directory, including environments mounted at a parent directory. The environment currently used for that directory is marked `current` in the `IN USE` column:
+`env ls PATH` (alias: `env list PATH`) lists the active provider's environments that cover that directory, including environments mounted at a parent directory. The environment currently used for that directory is marked `current` in the `IN USE` column:
 
 ```sh
 opodmancode env ls "$HOME/projects/myapp"
-# NAME           DIRECTORY          WORKDIR     ...  IN USE
-# curious_otter  /home/.../myapp     /workspace  ...
-# brave_panda    /home/.../myapp     /workspace  ...  current
+# NAME           DIRECTORY          WORKDIR     ...  PROVIDER  IN USE
+# curious_otter  /home/.../myapp     /workspace  ...  podman
+# brave_panda    /home/.../myapp     /workspace  ...  podman    current
 ```
 
-Without a path, `env ls`/`env list` lists all environments and marks the one used by `$PWD`. Use `whoami [PATH]` for the full selection report (name, id, root directory, mapped workdir, selection source, and sandbox status). `--env NAME` overrides the choice for one command only, including `env ls`, and never changes the stored default. When several environments cover a directory and no default is stored, no row is marked `current`; run `env use NAME PATH` to choose one.
+Without a path, `env ls`/`env list` lists all active-provider environments and marks the one used by `$PWD`. Use `whoami [PATH]` for the full selection report (name, id, root directory, mapped workdir, selection source, provider, and sandbox status). `--env NAME` overrides the choice for one command only, including `env ls`, and never changes the stored default. When several active-provider environments cover a directory and no default is stored, no row is marked `current`; run `env use NAME PATH` to choose one.
+
+Environments of the inactive provider remain on disk and their containers are left untouched, but `env ls` does not show them and commands such as `whoami`, `env use`, `launch`, `shell`, `exec`, inspection, and lifecycle operations return an actionable blocked-provider error if they target one. Run `config provider NAME` to switch back.
 
 Removal is explicit and container-only:
 
@@ -98,25 +102,25 @@ opodmancode env rm brave_panda
 
 ```sh
 opodmancode                                  # help
-opodmancode PATH | .                      # launch or reuse the directory environment
-opodmancode --env NAME PATH               # use NAME for this command only
+opodmancode PATH | .                         # launch or reuse the directory environment
+opodmancode --env NAME PATH                  # use NAME for this command only
 
 opodmancode env create PATH [--name NAME] [--agent opencode] \
-  [--image debian:12-slim|alpine:3.20] [--network default|host]
-opodmancode env ls [PATH]                 # all envs, or envs covering PATH; marks "current"
-opodmancode env list [PATH]               # alias of env ls
-opodmancode env use NAME [PATH]           # change the environment used for a directory
+  [--image debian:12-slim|alpine:3.20] [--network default|host] [--provider podman|docker]
+opodmancode env ls [PATH]                    # active-provider envs, or those covering PATH; marks "current"
+opodmancode env list [PATH]                  # alias of env ls
+opodmancode env use NAME [PATH]              # change the environment used for a directory
 opodmancode env inspect NAME
 opodmancode env start NAME | stop NAME | restart NAME
-opodmancode env rm NAME                    # prompt: type 'yes' to confirm removal
-opodmancode env rm NAME --force            # non-interactive confirmation
-opodmancode env remove NAME                # alias of env rm
+opodmancode env rm NAME                      # prompt: type 'yes' to confirm removal
+opodmancode env rm NAME --force              # non-interactive confirmation
+opodmancode env remove NAME                  # alias of env rm
 
-opodmancode whoami [PATH]                 # name, id, root, workdir, selection source, status
+opodmancode whoami [PATH]                    # name, id, root, workdir, selection source, status
 opodmancode shell [NAME]
 opodmancode exec [NAME] -- COMMAND [ARGS...]
 
-opodmancode config                           # show global defaults
+opodmancode config                           # show global defaults and active provider
 opodmancode config provider podman|docker
 opodmancode config agent opencode
 opodmancode config image debian:12-slim|alpine:3.20
@@ -127,15 +131,15 @@ Commands removed from v1: `init`, `setup`, `auth`, `completion`, `volumes`, `env
 
 ## State, images, and networking
 
-- One labelled, persistent container per environment; stop/start preserves its writable layer.
+- One labelled, persistent container per environment in that environment's provider; stop/start preserves its writable layer.
 - There is no state volume and no `/state`. Agent binaries, config, credentials, caches, and user tools live in the container writable layer. OpenCode login happens inside the sandbox via the agent, `shell`, or `exec`; there is no `auth` command. `env rm`/`env remove` discards container-local state and never touches host project files.
 - Base image, provider, mount, and network mode are chosen at creation. Changing them means creating another environment; there is no recreation path.
-- v1 has no network rules or outbound enforcement. Containers use Podman default networking unless `--network host` is chosen at creation. See [ADR-0005](docs/adr/0005-no-network-policy-in-v1.md).
-- Docker may be stored with `config provider docker`, but v1 fails explicitly until a Docker adapter exists. Podman is preferred and there is no fallback.
+- v1 has no network rules or outbound enforcement. Containers use the active provider's default networking unless `--network host` is chosen at creation. See [ADR-0005](docs/adr/0005-no-network-policy-in-v1.md).
+- Switching the global active provider requires that provider's runtime. The other runtime is reported by `config` as diagnostic only; there is no fallback and no cross-provider migration.
 
 ## Development
 
-Unit tests need no Podman:
+Unit tests need neither Podman nor Docker:
 
 ```sh
 go test ./...
@@ -143,10 +147,11 @@ go vet ./...
 go build ./...
 ```
 
-Gated Podman integration tests:
+Gated integration suites are separate:
 
 ```sh
-go test -tags=integration ./...
+go test -tags=integration ./...            # Podman suite
+go test -tags='integration docker' ./...   # Docker suite
 ```
 
-Implementation follows [`SDD.md`](SDD.md) §9 and [`specs/tasks.md`](specs/tasks.md). In OpenCode, the default `sdd` agent enforces that flow; use `/sdd.status`, `/sdd.task <id>`, and `/sdd.review`. When behavior changes, update the owning artifact in the same change.
+Each suite skips when its runtime or test image is unavailable. Implementation follows [`SDD.md`](SDD.md) §9 and [`specs/tasks.md`](specs/tasks.md). In OpenCode, the default `sdd` agent enforces that flow; use `/sdd.status`, `/sdd.task <id>`, and `/sdd.review`. When behavior changes, update the owning artifact in the same change.

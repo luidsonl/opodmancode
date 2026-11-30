@@ -2,10 +2,10 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Complete — directory launcher, discovery/removal UX, final review fixes, auth-spec alignment, and typed removal confirmation implemented and verified |
+| Status | In progress — adding Docker provider and global active-provider isolation |
 | Role in SDD | **Ordered work** artifact. Requirements: `requirements.md`. Design: `SDD.md`. |
 
-Rules: one task at a time, in dependency order; add unit tests when behavior is testable without Podman; `[x]` only when the done condition and verification ids pass; update the owning artifact in the same change; write an ADR before treating an SDD §8 question as decided; append follow-up tasks instead of silently widening scope. Requirement ids reference `requirements.md`; U/I ids reference `SDD.md` §10.
+Rules: one task at a time, in dependency order; add unit tests when behavior is testable without Podman or Docker; `[x]` only when the done condition and verification ids pass; update the owning artifact in the same change; write an ADR before treating an SDD §8 question as decided; append follow-up tasks instead of silently widening scope. Requirement ids reference `requirements.md`; U/I/D ids reference `SDD.md` §10.
 
 ## Phase 0 — Resolve blocking questions
 
@@ -15,7 +15,7 @@ Rules: one task at a time, in dependency order; add unit tests when behavior is 
 
 - [x] T-01 Initialize Go module and Cobra root command. Refs R-05. **Done:** `go build ./...` and `go test ./...` pass; U-10 covers root parsing.
 - [x] T-01A Add GitHub Actions unit-test workflow using `go-version-file: go.mod`. Refs R-18. Depends on T-01. **Done:** `.github/workflows/test.yml` runs `go test ./...` on push/PR with no Podman dependency; integration tests stay gated.
-- [x] T-01B Implement runtime detection module: probe Podman first, report Docker as unsupported, no fallback. Refs R-20. Depends on T-01. **Done:** U-11 passes with injected probes, without Podman or Docker.
+- [x] T-01B Implement runtime detection module: probe Podman first, report Docker as unsupported, no fallback. Refs R-20. Depends on T-01. **Historical/superseded by ADR-0010 and T-43…T-46:** Docker is now executable when active, the inactive runtime is diagnostic only, and no fallback remains. U-11 passes with injected probes, without Podman or Docker.
 - [x] T-02 Implement versioned global config load/write/validate with unknown-field preservation. Refs R-06, R-14. **Done:** U-01 (round trip, version mismatch, unknown fields) and U-03 (active selection) pass.
 - [x] T-03 Define `Agent`, `SandboxProvider`, and supporting types in core packages. Refs R-01, R-07, R-09. **Done:** U-04 interface tests pass; core packages import no adapters.
 - [x] T-04 Implement agent and sandbox registries with compatibility checks. Refs R-01, R-16. **Done:** U-04 (registry resolution, duplicate/unsupported failures) and U-05 (adapter-declared compatibility) pass.
@@ -49,7 +49,7 @@ Rules: one task at a time, in dependency order; add unit tests when behavior is 
 
 ## Phase 6 — Network scope (closed by ADR-0005)
 
-- [x] T-17 Remove the per-environment rule model and `ports ls/add/rm` from v1. Refs R-03, R-05. Depends on T-00. **Done:** Q-01 is answered by ADR-0005; U-01 and U-10 pass in `internal/environment/config_test.go` and `cmd/cli_test.go`: legacy `network` JSON is preserved but inert, `ports` is an unknown command, and no network fields remain in config, `SandboxConfig`, or the provider contract.
+- [x] T-17 Remove the per-environment rule model and `ports ls/add/rm` from v1. Refs R-03, R-05. Depends on T-00. **Historical/superseded by T-30/T-31:** Q-01 is answered by ADR-0005; U-01 and U-10 passed for removing rule/port commands. A later directory-launcher task reintroduced `network` as a creation-time setting; there are still no network rules, port commands, or outbound enforcement.
 - [x] T-18 Close outbound enforcement and MCP transport handling as out of scope for v1. Refs R-03. Depends on T-17. **Done:** ADR-0005 linked; no enforcement is claimed, no I-09 is required; Podman default networking and STDIO/HTTP/SSE MCP behavior are documented in `SDD.md` §4.5 and §4.10.
 
 ## Phase 7 — Hardening and documentation (depends on Phases 1–6)
@@ -69,7 +69,7 @@ Legacy state-volume tasks T-05, T-07A, T-10A, T-12A, T-13, T-15, T-16, T-19 and 
 - [x] T-33 Implement animal-name generation with collision checks and `--name` override. Refs R-04, R-24. Depends on T-31. **Done:** U-16 passes: generated names match `adjective_animal`, repeated generation avoids existing names, and explicit names validate.
 - [x] T-34 Implement covering-directory selection: `--env` override, exact pointer, deepest ancestor, same-scope default, ambiguity/stale errors, and pointer recording. Refs R-05, R-06, R-17. Depends on T-32, T-33. **Done:** U-02, U-03, U-13 and U-15 pass: nested trees, overrides, multiple envs per directory, stale pointers, and no implicit fallbacks are covered.
 - [x] T-35 Rework environment manager for directory creation/list/inspect/use/remove without volumes or recreation; remove provider volume operations. Refs R-02, R-03, R-07, R-11, R-24. Depends on T-31, T-34. **Done:** U-04, U-12 and U-13 pass; `env rm` removes only the owned container/config, clears all pointers to it, and host files are untouched.
-- [x] T-36 Rework CLI surface: no-arg help, path launch with creation prompts/flags, scoped `env create/ls/use`, `whoami`, `config`, and removal of obsolete commands. Refs R-04, R-05, R-17, R-22. Depends on T-35. **Done:** U-10, U-11, U-14 and U-15 pass: help/flags/prompts/removed commands are asserted, Docker preference fails explicitly, and `whoami` output includes name/scope/status.
+- [x] T-36 Rework CLI surface: no-arg help, path launch with creation prompts/flags, scoped `env create/ls/use`, `whoami`, `config`, and removal of obsolete commands. Refs R-04, R-05, R-17, R-22. Depends on T-35. **Historical/superseded by ADR-0010 and T-43…T-46:** U-10, U-11, U-14 and U-15 passed for the CLI surface; the inert-Docker behavior was replaced by executable Docker with active-provider isolation. `whoami` output includes name/scope/status.
 - [x] T-37 Move OpenCode state from `/state` to the container writable layer and keep `shell`/`exec` workdir correct for root and descendants. Refs R-09, R-21. Depends on T-35. **Done:** U-04, U-08 and I-06 pass: no `/state` paths remain, install/config/launch use container-local HOME/XDG/PATH, and workdir is never hardcoded when no mount exists.
 - [x] T-38 Update docs and gated integration suite for the directory launcher. Refs R-18, R-20, R-23. Depends on T-36, T-37. **Done:** `README.md` and `docs/installation.md` describe first launch, inheritance, `env use`, `whoami`, `config`, network modes, and container-only deletion; `go test ./...`, `go vet ./...`, `go build ./...`, and gated I-01…I-08/I-10…I-14 pass.
 
@@ -89,6 +89,14 @@ Legacy state-volume tasks T-05, T-07A, T-10A, T-12A, T-13, T-15, T-16, T-19 and 
 
 - [x] T-42 Replace the `--force`-only removal guard with an interactive typed-`yes` confirmation. Refs R-05, R-11, R-17, R-18. Depends on T-41. **Done:** `env rm/remove NAME` prompts for `yes` and leaves everything untouched when declined or unreadable; `--force` remains the non-interactive bypass; U-10 covers prompt, decline, and confirmation; requirements, SDD (v1.5), guides, and AGENTS.md are aligned; `go test ./...`, `go vet ./...`, and `go build ./...` pass.
 
+## Phase 13 — Docker provider and active-provider isolation (ADR-0010)
+
+- [x] T-43 Close Q-08 and align the owning artifacts with ADR-0010. Refs R-04, R-05, R-06, R-08, R-18, R-20, R-22, R-23. **Done:** SDD v1.6 records Docker as executable, global active-provider isolation, active-runtime checks, and `--provider` mismatch rejection; requirements R-20/R-22/R-23 no longer describe Docker as inert or Podman-only; SDD §§7–10 add Q-08, DR-016, U-18/U-19 and D-01…D-05; no code task is marked complete by this documentation task.
+- [x] T-44 Implement the Docker sandbox adapter and register OpenCode/Docker compatibility. Refs R-01, R-08, R-15, R-16, R-18. Depends on T-43. **Done:** U-05 and U-19 pass without Docker: Docker argv/labels/no-`--rm`/mount/network/ownership behavior and OpenCode/Docker compatibility declarations are unit-tested; a separately gated Docker integration suite covers D-01…D-05 but is not required for this unit done condition.
+- [x] T-45 Make the global active provider authoritative in config, runtime detection, and environment core. Refs R-14, R-20, R-22. Depends on T-43. **Done:** U-01, U-11 and the core portions of U-18 pass without Podman/Docker: the config schema treats provider as the active provider, the active runtime is required, the inactive runtime is diagnostic only, no fallback exists, manager/Get/List and resolver return `ErrProviderBlocked` for inactive-provider environments, and blocked lifecycle operations make no sandbox changes. CLI verification U-14 is completed by T-46.
+- [x] T-46 Wire CLI provider switching, listing, selection, and mismatch rejection. Refs R-04, R-05, R-06, R-17. Depends on T-44 and T-45. **Done:** U-10, U-15, U-17 and U-18 pass without Podman/Docker: `config provider` validates the active runtime before saving and reports the inactive runtime as diagnostic only, `env ls/list` filters to the active provider, `whoami`/`env use`/`launch`/`shell`/`exec`/`env inspect`/lifecycle/removal produce actionable `ErrProviderBlocked` errors, and `--provider` mismatches fail before sandbox changes without switching providers.
+- [x] T-47 Update guides and verify the complete feature. Refs R-18, R-20, R-23. Depends on T-46. **Done:** `README.md` and `docs/installation.md` describe both providers, active-provider switching/isolation, active-runtime requirement, and separate gated integration suites; `go test ./...`, `go vet ./...`, and `go build ./...` pass; gated Docker integration (`go test -count=1 -tags='integration docker' ./...`) passed with Docker enabled; Podman gated suite (`go test -count=1 -tags=integration ./...`) compiled and skipped cleanly because Podman is not installed in this environment; `/sdd.review` (session `ses_dd1f434bcffeIdIv5vII56yJ8N`) found no spec-drift/hard-rule violations for T-43–T-47.
+
 ## Definition of done for the project
 
-All active (non-superseded) tasks `[x]`, all U/I checks passing, all questions Q-01…Q-07 resolved by ADRs, superseded state-volume behavior absent from code/docs, and no drift between requirements, design, tasks, and code.
+All active (non-superseded) tasks `[x]`, all U/I checks passing, all questions Q-01…Q-08 resolved by ADRs, superseded state-volume behavior absent from code/docs, and no drift between requirements, design, tasks, and code. Gated Podman and Docker integration suites are run for enabled providers before final acceptance.
