@@ -43,6 +43,7 @@ Requirements / design elements / tests affected.
 | [ADR-0008](0008-directory-inheritance-and-names.md) | Inherited directory environments, explicit defaults, and animal names | Q-07 (refines Q-02/Q-06) | Accepted |
 | [ADR-0009](0009-in-sandbox-auth-without-auth-command.md) | In-sandbox authentication without an `auth` command | Q-04 | Accepted — supersedes ADR-0003's CLI mechanism |
 | [ADR-0010](0010-docker-provider-and-active-provider.md) | Docker provider and global active-provider isolation | New scope decision | Accepted |
+| [ADR-0011](0011-auto-provider-selection.md) | Auto provider selection resolves and persists a concrete provider | Q-09 | Accepted |
 
 Notes:
 
@@ -50,4 +51,5 @@ Notes:
 - ADR-0004 is retained for history and is superseded by ADR-0006; no state-volume behavior is part of v1.
 - ADR-0007 is refined by ADR-0010: the stored provider is the global active provider, Docker becomes executable, and the earlier inert-Docker behavior is superseded. Other-provider environments stay stored but are blocked from selection and operations.
 - ADR-0010 front matter says "New scope question (not in original Q-01…Q-07)"; SDD §8 assigns this as Q-08 and is authoritative for the question id. ADR-0010 links predate D-01…D-05 being cataloged in SDD §10.1.
+- ADR-0011 refines ADR-0010: `auto` is accepted as input but resolves to and persists a concrete active provider (Podman preferred, then Docker). No ongoing runtime fallback or dynamic active-provider flip occurs after resolution.
 

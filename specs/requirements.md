@@ -193,19 +193,21 @@ Verified by U-06; supported set/default are recorded in ADR-0002.
 ### R-20 — Runtime detection
 
 - WHEN provider availability is checked, THE SYSTEM SHALL detect Podman and Docker and identify the active provider's runtime.
-- WHEN the active provider's runtime is missing, THE SYSTEM SHALL fail with actionable guidance and SHALL NOT fall back to the inactive runtime.
+- WHEN the configured provider is `auto`, THE SYSTEM SHALL resolve Podman if its runtime is installed, else Docker if its runtime is installed, else fail with actionable guidance, and SHALL persist the resolved concrete provider.
+- WHEN the active provider's runtime is missing, THE SYSTEM SHALL fail with actionable guidance and SHALL NOT fall back to the inactive runtime for ongoing operations.
 - WHEN the inactive runtime is installed, THE SYSTEM SHALL report it as diagnostic only and SHALL NOT use it to satisfy the active provider.
 
-Verified by U-11, U-14, U-18; ADR-0010 records active-provider isolation.
+Verified by U-11, U-14, U-18; ADR-0010 records active-provider isolation and ADR-0011 records auto resolution.
 
 ### R-22 — Global config defaults
 
 - WHEN `config` is invoked, THE SYSTEM SHALL display the effective active provider, agent, image, and network defaults.
 - WHEN `config provider|agent|image|network` is invoked, THE SYSTEM SHALL update only global defaults.
 - WHEN `config provider podman|docker` is invoked, THE SYSTEM SHALL require that provider's runtime and SHALL reject the change before saving when it is missing.
+- WHEN `config provider auto` is invoked, THE SYSTEM SHALL resolve and persist a concrete provider using Podman-then-Docker runtime availability and SHALL reject the change before saving when neither runtime is installed.
 - WHEN a default is used for creation, THE SYSTEM SHALL validate it before creating a container.
 
-Verified by U-01, U-14, U-10, U-18; ADR-0007 records defaults and ADR-0010 records the active provider.
+Verified by U-01, U-14, U-10, U-18; ADR-0007 records defaults, ADR-0010 records the active provider, and ADR-0011 records auto resolution.
 
 ### R-23 — Creation-time network mode
 

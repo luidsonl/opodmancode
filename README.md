@@ -9,7 +9,7 @@ cd "$HOME/projects/myapp"
 opodmancode .
 ```
 
-On first use, Opodman Code creates a named environment for that directory and opens OpenCode inside its persistent container. Later launches reuse the same container. The active provider is selected globally with `config provider podman|docker`; environments of the other provider stay stored but cannot be selected or operated until you switch back.
+On first use, Opodman Code creates a named environment for that directory and opens OpenCode inside its persistent container. Later launches reuse the same container. The active provider is selected globally with `config provider auto|podman|docker` (`auto` resolves Podman if available, else Docker, and persists the concrete provider); environments of the other provider stay stored but cannot be selected or operated until you switch back.
 
 ## Documentation
 
@@ -121,7 +121,7 @@ opodmancode shell [NAME]
 opodmancode exec [NAME] -- COMMAND [ARGS...]
 
 opodmancode config                           # show global defaults and active provider
-opodmancode config provider podman|docker
+opodmancode config provider auto|podman|docker
 opodmancode config agent opencode
 opodmancode config image debian:12-slim|alpine:3.20
 opodmancode config network default|host

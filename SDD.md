@@ -30,6 +30,7 @@
 | 1.4 | 2026-11-28 | Added ADR-0009 to align auth specs with the already-removed `auth` command; login is in-sandbox via agent/`shell`/`exec`. |
 | 1.5 | 2026-11-29 | `env rm/remove NAME` now asks for a typed `yes` confirmation; `--force` remains the non-interactive bypass. |
 | 1.6 | 2026-11-30 | Closed the Docker scope question with ADR-0010: Docker is executable, the global active provider isolates other-provider environments, runtime checks require the active runtime, and `--provider` mismatches fail explicitly. |
+| 1.7 | 2026-11-30 | ADR-0011: `config provider auto` resolves Podman if available else Docker, persists the concrete active provider, and fails actionably when neither runtime is installed. No ongoing runtime fallback. |
 
 ## 1. Introduction
 
@@ -39,7 +40,7 @@ Opodman Code is a CLI that opens an AI coding agent inside a persistent, isolate
 
 ### 1.2 Scope
 
-v1 supports **OpenCode** with **Podman or Docker** as the sandbox provider. Global config selects one active provider (ADR-0010); environments of the inactive provider remain stored but are not selectable or operable until the user switches back.
+v1 supports **OpenCode** with **Podman or Docker** as the sandbox provider. Global config selects one active provider (ADR-0010, ADR-0011); `auto` resolves Podman if available else Docker and persists the concrete provider. Environments of the inactive provider remain stored but are not selectable or operable until the user switches back.
 
 ### 1.3 Goals and non-goals
 
@@ -380,7 +381,7 @@ Governs: Interaction viewpoint. Addresses: DC-05.
 | List environments | `env ls/list [PATH]` | Show only active-provider envs; with a path, show only covering ones; without one, show all active-provider envs; `--env` marks that override as `current` when it is active-provider. Ambiguous lists have no `current` row and print guidance; a stale pointer is shown after the candidate list and returned as an error. |
 | Report current env | `whoami [PATH]` | No covering env → clear error; otherwise print name, id, scope, mapped workdir, selection source, and status. |
 | Remove environment | `env rm/remove NAME` | Prompt asks for typed `yes`; declining leaves everything untouched. Confirmation (or `--force`) removes only the owned container and config; clear every global pointer that referenced NAME. |
-| Switch active provider | `config provider podman|docker` | The active runtime must be installed; the change is rejected before saving when it is missing; the other runtime is reported as diagnostic only. Inactive-provider envs stay stored but blocked. |
+| Switch active provider | `config provider auto|podman|docker` | `auto` resolves Podman if available else Docker and persists the concrete provider; explicit podman/docker require that runtime. The change is rejected before saving when no usable runtime is available. The other runtime is reported as diagnostic only. Inactive-provider envs stay stored but blocked. |
 
 Launch sequence:
 
@@ -463,7 +464,7 @@ Governs: Resource viewpoint. Addresses: DC-08.
 | DR-013 | Global defaults with an active provider | No defaults; mixed-provider selection | Prompts and scripts work; provider isolation is explicit and inactive-provider envs remain untouched. Supersedes the inert-Docker behavior in ADR-0007. | DC-04, DC-09 | 4.5, 4.7, ADR-0007, ADR-0010 |
 | DR-014 | Nearest covering directory + explicit per-directory default | Exact-directory only; newest-created wins | Reuses parent mounts safely, maps descendants into `/workspace`, and reports ambiguity instead of guessing. | DC-05, DC-09 | 4.5, 4.8, 4.9, ADR-0008 |
 | DR-015 | Discoverable selection with `current` marker and plain aliases | Terse `*` marker; `env ls`/`env rm` only | Users can see which environment a directory uses, choose another explicitly, and discover removal without guessing command names. | DC-05, DC-09 | 4.7, 4.8, U-17 |
-| DR-016 | Global active provider with blocked other-provider envs | Mixed selection; environment conversion | Isolation is predictable and preserves both runtimes' containers; users switch providers to manage them. | DC-03, DC-05, DC-08 | 4.8, 4.9, ADR-0010 |
+| DR-016 | Global active provider with blocked other-provider envs | Mixed selection; environment conversion | Isolation is predictable and preserves both runtimes' containers; users switch providers to manage them. Auto resolves and persists concrete (ADR-0011), not ongoing fallback. | DC-03, DC-05, DC-08 | 4.8, 4.9, ADR-0010, ADR-0011 |
 
 Assumptions: at least one supported runtime CLI remains available on the target host and the configured active runtime is installed; one developer owns the config directory; v1 runs locally. If these fail, revisit DR-002, DR-007, DR-010, and DR-016.
 
@@ -505,8 +506,8 @@ Assumptions: at least one supported runtime CLI remains available on the target 
 | R-17 | Actionable errors; explicit behavior | IF-01, §4.8 failure paths, DR-016 | 4.7, 4.8 | U-10, U-11, U-14, U-18 |
 | R-18 | Test strategy: unit w/o runtimes, gated integration | §10 | 10 | U-01…U-08, U-10…U-19, I-01…I-08, I-10…I-14, D-01…D-05 |
 | R-19 | Selectable base images | ENT-02, DR-007, ADR-0002 | 4.5 | U-06 |
-| R-20 | Active-runtime detection; inactive runtime diagnostic only | CMP-01/08/10, IF-08, ADR-0010 | 4.2, 4.7 | U-11, U-14, U-18 |
-| R-22 | Global config defaults and `config` command | ENT-01, IF-01, DR-013, ADR-0007/0010 | 4.5, 4.7 | U-01, U-10, U-14, U-18 |
+| R-20 | Active-runtime detection; auto resolution persists concrete; inactive runtime diagnostic only | CMP-01/08/10, IF-08, ADR-0010/0011 | 4.2, 4.7 | U-11, U-14, U-18 |
+| R-22 | Global config defaults and `config` command | ENT-01, IF-01, DR-013, ADR-0007/0010/0011 | 4.5, 4.7 | U-01, U-10, U-14, U-18 |
 | R-23 | Creation-time network mode | ENT-02, IF-03/05, DR-006, ADR-0005/0007/0010 | 4.5, 4.7, 4.10 | U-13, U-14, I-12, D-04 |
 | R-24 | Environment name, directory, and metadata record mirrored on the container | ENT-02, IF-03/05, DR-014, ADR-0008 | 4.5, 4.7 | U-13, U-15, U-16, I-12 |
 
@@ -525,7 +526,8 @@ Each answered question moves into the affected section and is recorded as an ADR
 | Q-05 | Are compatibility checks a static matrix or adapter-declared capabilities? | Project owner | Phase 1 | Answered — ADR-0001 |
 | Q-06 | How are provider preference and creation defaults configured globally? | Project owner | Phase 8 | Answered — ADR-0007: `config` stores defaults; refined by ADR-0010 so the stored provider is the active provider |
 | Q-07 | How should child directories select an environment and how should it be named? | Project owner | Phase 8 | Answered — ADR-0008 (refines Q-02/Q-06): nearest covering directory, explicit per-directory default, `whoami`, animal names, metadata in env config mirrored on labels |
-| Q-08 | How should Docker be executed and how should environments of different providers be isolated? | Project owner | Phase 13 | Answered — ADR-0010: Docker is executable, global active provider blocks other-provider selection, active runtime required, no fallback, `--provider` mismatch rejected |
+| Q-08 | How should Docker be executed and how should environments of different providers be isolated? | Project owner | Phase 13 | Answered — ADR-0010: Docker is executable, global active provider blocks other-provider selection, active runtime required, no ongoing fallback, `--provider` mismatch rejected |
+| Q-09 | How should a default provider be chosen when the configured default runtime is unavailable? | Project owner | Phase 14 | Answered — ADR-0011: `auto` resolves Podman if available else Docker and persists the concrete provider; fails actionably if neither is installed |
 
 ## 9. Implementation plan
 
@@ -603,7 +605,7 @@ Docker integration tests — separate and gated behind the Docker integration bu
 - [x] Validated, versioned config; actionable errors; no plaintext secrets. (U-01, U-14, code review)
 - [x] Unit tests accompany each task wherever behavior is testable without Podman or Docker, with justification for exceptions.
 - [x] Full unit suite without Podman/Docker and gated Podman/Docker integration suites as specified above (Docker gated suite passed in this environment; Podman gated suite compiled/skipped cleanly because Podman was not installed).
-- [x] GitHub Actions runs the unit suite on push/PR using `go-version-file: go.mod`; integration tests stay gated.
+- [x] GitHub Actions runs unit vet/build/tests on push/PR using `go-version-file: go.mod`; separate jobs run gated Docker integration and Docker-only/Podman-only CLI smoke tests that validate auto provider resolution; Podman integration remains gated and separate.
 - [x] Installation and usage documentation in `README.md` and `docs/installation.md` covers both providers and active-provider isolation.
 
 ## 11. Glossary and references

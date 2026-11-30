@@ -1,6 +1,6 @@
 # Installing and testing Opodman Code
 
-This guide covers building the CLI, installing it, opening a first environment, and running the test suites. v1 supports **OpenCode** with **Podman or Docker** as the active sandbox provider.
+This guide covers building the CLI, installing it, opening a first environment, and running the test suites. v1 supports **OpenCode** with **Podman or Docker** as the active sandbox provider. The default `auto` provider resolves Podman if available, else Docker, and persists the concrete provider.
 
 ## 1. Prerequisites
 
