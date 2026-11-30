@@ -47,7 +47,7 @@ func requireDockerAndImage(t *testing.T) string {
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Skip("docker is not installed")
 	}
-	if out, err := exec.Command("docker", "info", "--format", "{{.ServerVersion}}").CombinedOutput(); err != nil {
+	if out, err := exec.Command("docker", "info").CombinedOutput(); err != nil {
 		t.Skipf("docker is installed but not available: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	imageName := image.Debian

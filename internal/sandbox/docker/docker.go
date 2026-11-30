@@ -46,7 +46,7 @@ func (a Adapter) CheckAvailability(ctx context.Context) error {
 	if err := runtime.Detect(ctx).ErrorForActive(runtime.Docker); err != nil {
 		return err
 	}
-	if _, err := a.runner.Output(ctx, "info", "--format", "{{.ServerVersion}}"); err != nil {
+	if _, err := a.runner.Output(ctx, "info"); err != nil {
 		return fmt.Errorf("docker is installed but not available: %w", err)
 	}
 	return nil

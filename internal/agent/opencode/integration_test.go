@@ -24,7 +24,7 @@ func requirePodmanAndImage(t *testing.T) string {
 	if _, err := exec.LookPath("podman"); err != nil {
 		t.Skip("podman is not installed")
 	}
-	if out, err := exec.Command("podman", "info", "--format", "{{.Version.Version}}").CombinedOutput(); err != nil {
+	if out, err := exec.Command("podman", "info").CombinedOutput(); err != nil {
 		t.Skipf("podman is installed but not available: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	imageName := image.Debian
