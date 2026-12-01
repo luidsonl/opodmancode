@@ -24,8 +24,11 @@ func buildRootCmd(version string, factories envFactories) *cobra.Command {
 
 func newRootCmd(version string, factories envFactories) *cobra.Command {
 	root := &cobra.Command{
-		Use:           "opodmancode [PATH]",
-		Short:         "Open an AI coding agent in a persistent environment for a directory",
+		Use:   "opodmancode [PATH]",
+		Short: "Open an AI coding agent in a persistent environment for a directory",
+		Example: `  opodmancode .                       # open or create the environment for the current directory
+  opodmancode /path/to/project        # open or create the environment for a path
+  opodmancode --env NAME .            # use a specific environment for this command only`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Version:       version,
