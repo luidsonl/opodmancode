@@ -36,6 +36,8 @@ func addConfigCommands(root *cobra.Command, factories envFactories) {
 		newDefaultCommand(factories, "image", "environment default", image.Supported(), func(d *config.Defaults, value string) { d.Image = value }),
 		newDefaultCommand(factories, "network", "environment default", []string{"default", "host"}, func(d *config.Defaults, value string) { d.Network = value }),
 		newClipboardCommand(factories),
+		newGitCommand(factories, "git.user.name", "Set the global git user.name for sandbox environments", func(g *config.GitConfig, value string) { g.UserName = value }),
+		newGitCommand(factories, "git.user.email", "Set the global git user.email for sandbox environments", func(g *config.GitConfig, value string) { g.UserEmail = value }),
 	)
 
 	root.AddCommand(configCmd)
@@ -64,6 +66,29 @@ func newDefaultCommand(factories envFactories, name, scope string, allowed []str
 				next.Provider = resolved
 			}
 			if err := cfg.SetDefaults(next); err != nil {
+				return err
+			}
+			if err := saveGlobalConfig(factories, cfg); err != nil {
+				return err
+			}
+			return printDefaults(cmd, factories, cfg)
+		},
+	}
+}
+
+func newGitCommand(factories envFactories, name, short string, set func(*config.GitConfig, string)) *cobra.Command {
+	return &cobra.Command{
+		Use:   name + " VALUE",
+		Short: short,
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, _, err := loadGlobalConfig(factories, cmd.Context())
+			if err != nil {
+				return err
+			}
+			next := cfg.Git
+			set(&next, args[0])
+			if err := cfg.SetGit(next); err != nil {
 				return err
 			}
 			if err := saveGlobalConfig(factories, cfg); err != nil {
@@ -126,9 +151,10 @@ func applyProviderSetting(cmd *cobra.Command, factories envFactories, value stri
 }
 
 type configMenuItem struct {
-	key     string
-	scope   string
-	options []string
+	key      string
+	scope    string
+	options  []string
+	freeform bool
 }
 
 var configIsTerminal = terminal.IsTerminal
@@ -154,6 +180,8 @@ func runConfigEditor(cmd *cobra.Command, factories envFactories) error {
 		{key: "agent", scope: "environment default", options: []string{"opencode"}},
 		{key: "image", scope: "environment default", options: image.Supported()},
 		{key: "network", scope: "environment default", options: []string{"default", "host"}},
+		{key: "git.user.name", scope: "environment default", options: nil, freeform: true},
+		{key: "git.user.email", scope: "environment default", options: nil, freeform: true},
 	}
 	reader := bufio.NewReader(cmd.InOrStdin())
 	out := cmd.OutOrStdout()
@@ -175,12 +203,16 @@ func runConfigEditor(cmd *cobra.Command, factories envFactories) error {
 		}
 		for i, item := range items {
 			current := configMenuValue(cfg, item.key)
-			line := fmt.Sprintf("  %s %s %-10s %s %s",
+			optLabel := "options=" + strings.Join(item.options, "|")
+			if item.freeform {
+				optLabel = "free text (empty to clear)"
+			}
+			line := fmt.Sprintf("  %s %s %-14s %s %s",
 				p.paint(p.value, fmt.Sprintf("[%d]", i+1)),
 				p.paint(p.label, item.scope+":"),
 				item.key,
 				p.paint(p.muted, "current="+current),
-				p.paint(p.muted, "options="+strings.Join(item.options, "|")),
+				p.paint(p.muted, optLabel),
 			)
 			if _, err := fmt.Fprintln(out, line); err != nil {
 				return err
@@ -234,6 +266,16 @@ func configMenuValue(cfg *config.Config, key string) string {
 		return cfg.Defaults.Network
 	case "clipboard":
 		return cfg.Clipboard
+	case "git.user.name":
+		if cfg.Git.UserName == "" {
+			return "(not set)"
+		}
+		return cfg.Git.UserName
+	case "git.user.email":
+		if cfg.Git.UserEmail == "" {
+			return "(not set)"
+		}
+		return cfg.Git.UserEmail
 	default:
 		return ""
 	}
@@ -241,7 +283,11 @@ func configMenuValue(cfg *config.Config, key string) string {
 
 func editConfigItem(cmd *cobra.Command, factories envFactories, reader *bufio.Reader, cfg *config.Config, item configMenuItem, p configPalette) error {
 	current := configMenuValue(cfg, item.key)
-	prompt := fmt.Sprintf("New value for %s (%s) [%s]: ", item.key, strings.Join(item.options, ", "), current)
+	optionLabel := strings.Join(item.options, ", ")
+	if item.freeform {
+		optionLabel = "text, '-' to clear"
+	}
+	prompt := fmt.Sprintf("New value for %s (%s) [%s]: ", item.key, optionLabel, current)
 	if _, err := fmt.Fprint(cmd.OutOrStdout(), p.paint(p.title, prompt)); err != nil {
 		return err
 	}
@@ -253,12 +299,28 @@ func editConfigItem(cmd *cobra.Command, factories envFactories, reader *bufio.Re
 	if value == "" {
 		return nil
 	}
-	if err := validateChoice(item.key, value, item.options); err != nil {
-		return err
+	if item.freeform && value == "-" {
+		value = ""
+	} else if !item.freeform {
+		if err := validateChoice(item.key, value, item.options); err != nil {
+			return err
+		}
 	}
 
 	if item.key == "clipboard" {
 		if err := cfg.SetClipboard(value); err != nil {
+			return err
+		}
+		return saveGlobalConfig(factories, cfg)
+	}
+	if item.key == "git.user.name" || item.key == "git.user.email" {
+		next := cfg.Git
+		if item.key == "git.user.name" {
+			next.UserName = value
+		} else {
+			next.UserEmail = value
+		}
+		if err := cfg.SetGit(next); err != nil {
 			return err
 		}
 		return saveGlobalConfig(factories, cfg)
@@ -363,10 +425,20 @@ func printDefaults(cmd *cobra.Command, factories envFactories, cfg *config.Confi
 	if _, err := fmt.Fprintln(out); err != nil {
 		return err
 	}
+	gitName := cfg.Git.UserName
+	if gitName == "" {
+		gitName = "(not set)"
+	}
+	gitEmail := cfg.Git.UserEmail
+	if gitEmail == "" {
+		gitEmail = "(not set)"
+	}
 	if err := writeSection("Environment defaults", [][2]string{
 		{"agent", defaults.Agent},
 		{"image", defaults.Image},
 		{"network", defaults.Network},
+		{"git.user.name", gitName},
+		{"git.user.email", gitEmail},
 	}); err != nil {
 		return err
 	}

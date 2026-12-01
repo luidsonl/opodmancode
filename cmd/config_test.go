@@ -93,3 +93,19 @@ func TestConfigEditUpdatesValues(t *testing.T) {
 		t.Fatalf("stored network = %q, want host", got)
 	}
 }
+
+func TestConfigGitCommands(t *testing.T) {
+	deps := newCmdTestDeps(t)
+	out := mustExecute(t, deps, "", "config", "git.user.name", "Luidson Lima")
+	if !strings.Contains(out, "user.name: Luidson Lima") {
+		t.Fatalf("config output missing git user.name: %q", out)
+	}
+	out = mustExecute(t, deps, "", "config", "git.user.email", "luidson@example.com")
+	if !strings.Contains(out, "user.email: luidson@example.com") {
+		t.Fatalf("config output missing git user.email: %q", out)
+	}
+	cfg := storedGlobalConfig(t, deps)
+	if cfg.Git.UserName != "Luidson Lima" || cfg.Git.UserEmail != "luidson@example.com" {
+		t.Fatalf("git config = %+v", cfg.Git)
+	}
+}

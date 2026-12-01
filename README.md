@@ -127,6 +127,8 @@ opodmancode config clipboard on|off
 opodmancode config agent opencode
 opodmancode config image debian:12-slim|alpine:3.20
 opodmancode config network default|host
+opodmancode config git.user.name "Your Name"
+opodmancode config git.user.email you@example.com
 ```
 
 Commands removed from v1: `init`, `setup`, `auth`, `completion`, `volumes`, `env recreate`, `env current`, and `ports`.

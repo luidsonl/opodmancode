@@ -254,3 +254,34 @@ func TestLoadRejectsInvalidClipboardSetting(t *testing.T) {
 		t.Fatalf("load invalid clipboard error = %v, want clipboard validation error", err)
 	}
 }
+
+func TestGitConfigValidationAndPersistence(t *testing.T) {
+	cfg := New()
+	if !cfg.Git.IsZero() {
+		t.Fatal("new config should have zero git config")
+	}
+	if err := cfg.SetGit(GitConfig{UserName: "Luidson Lima", UserEmail: "luidson@example.com"}); err != nil {
+		t.Fatalf("SetGit: %v", err)
+	}
+	if cfg.Git.UserName != "Luidson Lima" || cfg.Git.UserEmail != "luidson@example.com" {
+		t.Fatalf("git = %+v", cfg.Git)
+	}
+	if err := cfg.SetGit(GitConfig{UserName: "bad\nname"}); err == nil {
+		t.Fatal("expected invalid git user.name")
+	}
+	if cfg.Git.UserName != "Luidson Lima" {
+		t.Fatalf("invalid SetGit mutated config: %+v", cfg.Git)
+	}
+
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := Save(path, cfg); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if loaded.Git != cfg.Git {
+		t.Fatalf("loaded git = %+v, want %+v", loaded.Git, cfg.Git)
+	}
+}

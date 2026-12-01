@@ -284,6 +284,10 @@ Global config (v2):
     "network": "default"
   },
   "clipboard": "on",
+  "git": {
+    "user_name": "Your Name",
+    "user_email": "you@example.com"
+  },
   "directory_environments": {
     "/home/user/projects/api": "curious_otter"
   }
@@ -383,6 +387,8 @@ opodmancode config clipboard on|off
 opodmancode config agent opencode
 opodmancode config image debian:12-slim|alpine:3.20
 opodmancode config network default|host
+opodmancode config git.user.name "Your Name"
+opodmancode config git.user.email you@example.com
 opodmancode version
 ```
 

@@ -201,12 +201,13 @@ Verified by U-11, U-14, U-18; ADR-0010 records active-provider isolation and ADR
 
 ### R-22 — Global config defaults
 
-- WHEN `config` is invoked, THE SYSTEM SHALL display global settings (active provider, clipboard) and environment defaults (agent, image, network).
+- WHEN `config` is invoked, THE SYSTEM SHALL display global settings (active provider, clipboard) and environment defaults (agent, image, network, git identity).
 - WHEN `config provider|clipboard` is invoked, THE SYSTEM SHALL update only that global setting.
-- WHEN `config agent|image|network` is invoked, THE SYSTEM SHALL update only that environment default.
+- WHEN `config agent|image|network|git.user.name|git.user.email` is invoked, THE SYSTEM SHALL update only that environment default.
 - WHEN `config provider podman|docker` is invoked, THE SYSTEM SHALL require that provider's runtime and SHALL reject the change before saving when it is missing.
 - WHEN `config provider auto` is invoked, THE SYSTEM SHALL resolve and persist a concrete provider using Podman-then-Docker runtime availability and SHALL reject the change before saving when neither runtime is installed.
 - WHEN a default is used for creation, THE SYSTEM SHALL validate it before creating a container.
+- WHEN git identity is configured, THE SYSTEM SHALL install git and apply `user.name`/`user.email` inside the sandbox when the environment is ensured/created on supported images.
 
 Verified by U-01, U-14, U-10, U-18, U-21; ADR-0007 records defaults, ADR-0010 records the active provider, ADR-0011 records auto resolution, and ADR-0013 records the clipboard setting.
 

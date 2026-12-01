@@ -2,6 +2,7 @@ package environment
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -38,6 +39,17 @@ type ClipboardFilter interface {
 	Wrap(out io.Writer) io.Writer
 }
 
+// GitConfig carries git identity to provision inside sandboxes.
+type GitConfig struct {
+	UserName  string
+	UserEmail string
+}
+
+// IsZero reports whether no git identity is configured.
+func (g GitConfig) IsZero() bool {
+	return g.UserName == "" && g.UserEmail == ""
+}
+
 // Manager coordinates environment config and provider lifecycle actions.
 // It depends only on core interfaces and registries.
 type Manager struct {
@@ -46,6 +58,7 @@ type Manager struct {
 	Providers      *registry.Registry[sandbox.SandboxProvider]
 	ActiveProvider string
 	Clipboard      ClipboardFilter
+	Git            GitConfig
 }
 
 // Create validates a new environment, creates its persistent container, then
@@ -245,26 +258,48 @@ func (m *Manager) EnsureRunning(ctx context.Context, name string) (sandbox.Sandb
 			return nil, nil, fmt.Errorf("start sandbox for %s: %w", name, err)
 		}
 	}
-	if err := ensureAgentReady(ctx, a, cfg, target); err != nil {
+	if err := ensureAgentReady(ctx, a, cfg, target, m.Git); err != nil {
 		return nil, nil, fmt.Errorf("agent %s in environment %s is not ready: %w", cfg.Agent.Type, name, err)
 	}
 	return target, cfg, nil
 }
 
-func ensureAgentReady(ctx context.Context, a agent.Agent, cfg *Config, target sandbox.Sandbox) error {
+func ensureAgentReady(ctx context.Context, a agent.Agent, cfg *Config, target sandbox.Sandbox, git GitConfig) error {
+	agentConfig := agent.Config{Version: cfg.Agent.Version}
+	if !git.IsZero() {
+		agentConfig.Settings = gitSettings(git)
+	}
 	if _, err := a.Version(ctx, target); err == nil {
+		if err := a.Configure(ctx, target, agentConfig); err != nil {
+			return fmt.Errorf("configure agent: %w", err)
+		}
 		return nil
 	}
 	if err := a.Install(ctx, target); err != nil {
 		return fmt.Errorf("install agent: %w", err)
 	}
-	if err := a.Configure(ctx, target, agent.Config{Version: cfg.Agent.Version}); err != nil {
+	if err := a.Configure(ctx, target, agentConfig); err != nil {
 		return fmt.Errorf("configure agent: %w", err)
 	}
 	if _, err := a.Version(ctx, target); err != nil {
 		return fmt.Errorf("verify agent: %w", err)
 	}
 	return nil
+}
+
+func gitSettings(git GitConfig) map[string]json.RawMessage {
+	settings := map[string]json.RawMessage{}
+	if git.UserName != "" {
+		if data, err := json.Marshal(git.UserName); err == nil {
+			settings["git.user.name"] = data
+		}
+	}
+	if git.UserEmail != "" {
+		if data, err := json.Marshal(git.UserEmail); err == nil {
+			settings["git.user.email"] = data
+		}
+	}
+	return settings
 }
 
 // AgentEnv returns the agent's process environment. It never touches a sandbox.

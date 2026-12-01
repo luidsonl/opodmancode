@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -101,9 +102,10 @@ func matchLabels(actual, expected map[string]string) error {
 }
 
 type fakeAgent struct {
-	versionOK    bool
-	launches     []agent.LaunchOptions
-	launchOutput string
+	versionOK      bool
+	launches       []agent.LaunchOptions
+	launchOutput   string
+	configureCalls []agent.Config
 }
 
 func (*fakeAgent) Environment() []string { return []string{"HOME=/root"} }
@@ -116,7 +118,8 @@ func (f *fakeAgent) Install(context.Context, sandbox.Sandbox) error {
 	f.versionOK = true
 	return nil
 }
-func (f *fakeAgent) Configure(context.Context, sandbox.Sandbox, agent.Config) error {
+func (f *fakeAgent) Configure(_ context.Context, _ sandbox.Sandbox, cfg agent.Config) error {
+	f.configureCalls = append(f.configureCalls, cfg)
 	return nil
 }
 func (f *fakeAgent) Launch(_ context.Context, _ sandbox.Sandbox, options agent.LaunchOptions) error {
@@ -412,5 +415,30 @@ func TestManagerGetListAndLifecycleBlockInactiveProvider(t *testing.T) {
 	}
 	if _, err := manager.Store.Load(cfg.Name); err != nil {
 		t.Fatalf("blocked operations removed config: %v", err)
+	}
+}
+
+func TestEnsureRunningPassesGitConfigToAgent(t *testing.T) {
+	manager, _, agentInstance := testManager(t)
+	manager.Git = GitConfig{UserName: "Luidson Lima", UserEmail: "luidson@example.com"}
+	testCreate(t, manager, "curious_otter", t.TempDir())
+
+	if _, _, err := manager.EnsureRunning(context.Background(), "curious_otter"); err != nil {
+		t.Fatalf("EnsureRunning: %v", err)
+	}
+	if len(agentInstance.configureCalls) == 0 {
+		t.Fatal("agent was not configured")
+	}
+	var gotName, gotEmail string
+	for _, call := range agentInstance.configureCalls {
+		if raw, ok := call.Settings["git.user.name"]; ok {
+			_ = json.Unmarshal(raw, &gotName)
+		}
+		if raw, ok := call.Settings["git.user.email"]; ok {
+			_ = json.Unmarshal(raw, &gotEmail)
+		}
+	}
+	if gotName != "Luidson Lima" || gotEmail != "luidson@example.com" {
+		t.Fatalf("git settings = name:%q email:%q", gotName, gotEmail)
 	}
 }

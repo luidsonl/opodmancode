@@ -159,3 +159,74 @@ func TestCapabilitiesDeclareBothSupportedProviders(t *testing.T) {
 		t.Fatalf("providers = %v, want only podman and docker", got.Providers)
 	}
 }
+
+type gitFakeSandbox struct {
+	fakeSandbox
+	gitInstalled bool
+}
+
+func (f *gitFakeSandbox) Exec(ctx context.Context, command []string, options sandbox.ExecOptions) error {
+	f.calls = append(f.calls, execCall{command: append([]string(nil), command...), options: options})
+	if len(command) == 2 && command[0] == "git" && command[1] == "--version" {
+		if !f.gitInstalled {
+			return errors.New("git missing")
+		}
+		if options.Stdout != nil {
+			_, _ = options.Stdout.Write([]byte("git version 2.39.2\n"))
+		}
+		return nil
+	}
+	if len(command) >= 3 && command[0] == "apk" && command[1] == "add" {
+		f.gitInstalled = true
+	}
+	if len(command) >= 4 && command[0] == "apt-get" && command[1] == "install" {
+		for _, arg := range command {
+			if arg == "git" {
+				f.gitInstalled = true
+			}
+		}
+	}
+	return nil
+}
+
+func TestConfigureInstallsAndConfiguresGit(t *testing.T) {
+	tests := []struct {
+		image       string
+		wantInstall string
+	}{
+		{image: image.Debian, wantInstall: "apt-get install -y --no-install-recommends git"},
+		{image: image.Alpine, wantInstall: "apk add --no-cache git"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.image, func(t *testing.T) {
+			target := &gitFakeSandbox{fakeSandbox: fakeSandbox{imageName: tt.image}}
+			err := New().Configure(context.Background(), target, agent.Config{
+				Settings: map[string]json.RawMessage{
+					"git.user.name":  json.RawMessage(`"Luidson Lima"`),
+					"git.user.email": json.RawMessage(`"luidson@example.com"`),
+				},
+			})
+			if err != nil {
+				t.Fatalf("configure: %v", err)
+			}
+			commands := target.joinedCommands()
+			foundInstall := false
+			foundName := false
+			foundEmail := false
+			for _, command := range commands {
+				if command == tt.wantInstall {
+					foundInstall = true
+				}
+				if command == "git config --global user.name Luidson Lima" {
+					foundName = true
+				}
+				if command == "git config --global user.email luidson@example.com" {
+					foundEmail = true
+				}
+			}
+			if !foundInstall || !foundName || !foundEmail {
+				t.Fatalf("commands missing git setup: %q", commands)
+			}
+		})
+	}
+}

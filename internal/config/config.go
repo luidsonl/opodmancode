@@ -41,6 +41,17 @@ type Defaults struct {
 	Network  string `json:"network"`
 }
 
+// GitConfig holds git identity applied inside sandboxes when configured.
+type GitConfig struct {
+	UserName  string `json:"user_name,omitempty"`
+	UserEmail string `json:"user_email,omitempty"`
+}
+
+// IsZero reports whether no git identity is configured.
+func (g GitConfig) IsZero() bool {
+	return g.UserName == "" && g.UserEmail == ""
+}
+
 // Config is the global configuration file schema. Clipboard is the host
 // clipboard preference ("on"/"off") and DirectoryEnvironments is keyed by
 // canonical absolute host paths with environment names as values.
@@ -48,6 +59,7 @@ type Config struct {
 	Version               int               `json:"version"`
 	Defaults              Defaults          `json:"defaults"`
 	Clipboard             string            `json:"clipboard,omitempty"`
+	Git                   GitConfig         `json:"git,omitempty"`
 	DirectoryEnvironments map[string]string `json:"directory_environments,omitempty"`
 
 	unknown map[string]json.RawMessage
@@ -183,6 +195,9 @@ func (c Config) Validate() error {
 	if err := ValidateClipboard(c.Clipboard); err != nil {
 		return fmt.Errorf("clipboard: %w", err)
 	}
+	if err := ValidateGitConfig(c.Git); err != nil {
+		return fmt.Errorf("git: %w", err)
+	}
 	for dir, name := range c.DirectoryEnvironments {
 		if err := ValidateDirectoryKey(dir); err != nil {
 			return fmt.Errorf("directory_environments key: %w", err)
@@ -211,6 +226,30 @@ func ValidateClipboard(value string) error {
 	default:
 		return fmt.Errorf("unsupported clipboard setting %q; supported: on, off", value)
 	}
+}
+
+// ValidateGitConfig checks optional git identity fields.
+func ValidateGitConfig(git GitConfig) error {
+	if err := validateGitValue("user.name", git.UserName); err != nil {
+		return err
+	}
+	if err := validateGitValue("user.email", git.UserEmail); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateGitValue(field, value string) error {
+	if value == "" {
+		return nil
+	}
+	if len(value) > 256 {
+		return fmt.Errorf("%s is too long", field)
+	}
+	if strings.ContainsAny(value, "\r\n\x00") {
+		return fmt.Errorf("%s contains invalid control characters", field)
+	}
+	return nil
 }
 
 // ValidateDirectoryKey checks a canonical absolute path used as a config key.
@@ -278,6 +317,17 @@ func (c *Config) SetClipboard(value string) error {
 // ClipboardEnabled reports whether host clipboard forwarding is enabled.
 func (c Config) ClipboardEnabled() bool {
 	return c.Clipboard != ClipboardOff
+}
+
+// SetGit updates the validated global git identity.
+func (c *Config) SetGit(git GitConfig) error {
+	candidate := *c
+	candidate.Git = git
+	if err := candidate.Validate(); err != nil {
+		return err
+	}
+	c.Git = git
+	return nil
 }
 
 // SetDirectoryEnvironment records the last-used/selected environment for a
@@ -375,7 +425,7 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 
 	c.unknown = make(map[string]json.RawMessage)
 	known := map[string]bool{
-		"version": true, "defaults": true, "clipboard": true, "directory_environments": true,
+		"version": true, "defaults": true, "clipboard": true, "git": true, "directory_environments": true,
 	}
 	for key, value := range raw {
 		if !known[key] {

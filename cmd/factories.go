@@ -61,6 +61,10 @@ func buildManager(factories envFactories) (*environment.Manager, error) {
 		Agents:         agents,
 		Providers:      providers,
 		ActiveProvider: global.Defaults.Provider,
+		Git: environment.GitConfig{
+			UserName:  global.Git.UserName,
+			UserEmail: global.Git.UserEmail,
+		},
 	}
 	if global.ClipboardEnabled() {
 		manager.Clipboard = clipboard.New()

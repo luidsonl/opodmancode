@@ -6,6 +6,7 @@ package opencode
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -111,14 +112,23 @@ func (a Adapter) Install(ctx context.Context, target sandbox.Sandbox) error {
 	return nil
 }
 
-// Configure prepares the container-local config directory. v1 has no agent
-// settings schema, so arbitrary settings fail explicitly instead of being
-// silently ignored.
+// Configure prepares the container-local config directory and applies supported
+// sandbox provisioning settings such as git identity.
 func (a Adapter) Configure(ctx context.Context, target sandbox.Sandbox, config agent.Config) error {
-	if len(config.Settings) != 0 {
-		return errors.New("OpenCode settings are not supported in v1")
+	git, err := parseGitSettings(config.Settings)
+	if err != nil {
+		return err
 	}
-	return a.prepare(ctx, target)
+	if err := a.prepare(ctx, target); err != nil {
+		return err
+	}
+	if git.isZero() {
+		return nil
+	}
+	if err := a.ensureGit(ctx, target); err != nil {
+		return err
+	}
+	return a.configureGit(ctx, target, git)
 }
 
 // Launch runs the installed OpenCode binary with forwarded stdio and TTY. The
@@ -174,6 +184,83 @@ func (a Adapter) run(ctx context.Context, target sandbox.Sandbox, command []stri
 			return fmt.Errorf("run %s in sandbox: %w", strings.Join(command, " "), err)
 		}
 		return fmt.Errorf("run %s in sandbox: %w: %s", strings.Join(command, " "), err, detail)
+	}
+	return nil
+}
+
+type gitIdentity struct {
+	userName  string
+	userEmail string
+}
+
+func (g gitIdentity) isZero() bool {
+	return g.userName == "" && g.userEmail == ""
+}
+
+func parseGitSettings(settings map[string]json.RawMessage) (gitIdentity, error) {
+	if len(settings) == 0 {
+		return gitIdentity{}, nil
+	}
+	var git gitIdentity
+	for key, raw := range settings {
+		switch key {
+		case "git.user.name", "git.user.email":
+			var value string
+			if err := json.Unmarshal(raw, &value); err != nil {
+				return gitIdentity{}, fmt.Errorf("decode %s setting: %w", key, err)
+			}
+			if key == "git.user.name" {
+				git.userName = value
+			} else {
+				git.userEmail = value
+			}
+		default:
+			return gitIdentity{}, fmt.Errorf("unsupported OpenCode setting %q", key)
+		}
+	}
+	return git, nil
+}
+
+func (a Adapter) ensureGit(ctx context.Context, target sandbox.Sandbox) error {
+	if err := a.run(ctx, target, []string{"git", "--version"}); err == nil {
+		return nil
+	}
+	imageName, err := sandboxImage(ctx, target)
+	if err != nil {
+		return err
+	}
+	var commands [][]string
+	switch imageName {
+	case imagepkg.Debian:
+		commands = [][]string{
+			{"apt-get", "update"},
+			{"apt-get", "install", "-y", "--no-install-recommends", "git"},
+		}
+	case imagepkg.Alpine:
+		commands = [][]string{
+			{"apk", "add", "--no-cache", "git"},
+		}
+	default:
+		return fmt.Errorf("no git install steps for image %q", imageName)
+	}
+	for _, command := range commands {
+		if err := a.run(ctx, target, command); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a Adapter) configureGit(ctx context.Context, target sandbox.Sandbox, git gitIdentity) error {
+	if git.userName != "" {
+		if err := a.run(ctx, target, []string{"git", "config", "--global", "user.name", git.userName}); err != nil {
+			return err
+		}
+	}
+	if git.userEmail != "" {
+		if err := a.run(ctx, target, []string{"git", "config", "--global", "user.email", git.userEmail}); err != nil {
+			return err
+		}
 	}
 	return nil
 }
