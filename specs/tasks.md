@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | In progress — adding Docker provider and global active-provider isolation |
+| Status | In progress — v1 maintained through ADR-0013 (configurable clipboard forwarding) |
 | Role in SDD | **Ordered work** artifact. Requirements: `requirements.md`. Design: `SDD.md`. |
 
 Rules: one task at a time, in dependency order; add unit tests when behavior is testable without Podman or Docker; `[x]` only when the done condition and verification ids pass; update the owning artifact in the same change; write an ADR before treating an SDD §8 question as decided; append follow-up tasks instead of silently widening scope. Requirement ids reference `requirements.md`; U/I/D ids reference `SDD.md` §10.
@@ -101,6 +101,15 @@ Legacy state-volume tasks T-05, T-07A, T-10A, T-12A, T-13, T-15, T-16, T-19 and 
 
 - [x] T-48 Add `auto` provider resolution that persists a concrete provider. Refs R-04, R-17, R-20, R-22. Depends on T-47. **Done:** ADR-0011 records the decision; `config provider auto` and fresh default resolution pick Podman if available else Docker and persist the concrete provider; neither-runtime case fails actionably before saving; active-provider isolation/no ongoing fallback remain unchanged; CI workflow builds the binary and smoke-tests CLI on Docker-only and Podman-only runners (Docker-only smoke validated locally on this Docker-only machine; Podman-only job configured in workflow); `go test ./...`, `go vet ./...`, `go build ./...` pass.
 
+## Phase 15 — Host clipboard forwarding (ADR-0012)
+
+- [x] T-49 Close Q-10 with a clipboard approach that works with existing environments. Refs R-25, R-03, R-18. Depends on T-48. **Done:** ADR-0012 records that OpenCode emits OSC 52 and never calls native clipboard tools, so container-side shims are rejected; requirements R-25, SDD §§1–5, 7–10 (Q-10, DR-017, CMP-11, IF-09, ENT-07, U-20), and the ADR index are aligned; no recreation, mounts, credentials, or workspace writes are introduced.
+- [x] T-50 Implement the host-side OSC 52 filter and wire it into agent launch. Refs R-25, R-15, R-18. Depends on T-49. **Done:** `internal/clipboard` parses BEL/ST-terminated OSC 52 across split writes with bounded buffering, selects a platform host tool, passes through non-clipboard output, missing-tool cases, and write failures, and never logs payloads; `Manager.Launch` wraps and flushes stdout through an injected `ClipboardFilter`; U-20 passes without Podman/Docker; `go test ./...`, `go vet ./...`, and `go build ./...` pass.
+
+## Phase 16 — Configurable clipboard forwarding (ADR-0013)
+
+- [x] T-51 Add a persisted `on`/`off` clipboard setting and apply it to launch. Refs R-25, R-26, R-22, R-18. Depends on T-50. **Done:** ADR-0013 records the decision and refines ADR-0012; global config v2 gains `clipboard` defaulting to `on` with validation and unknown-field preservation; `config clipboard on|off` persists the value and rejects unsupported values without saving; the manager injects the filter only when enabled; U-21 passes without Podman/Docker; `go test ./...`, `go vet ./...`, and `go build ./...` pass.
+
 ## Definition of done for the project
 
-All active (non-superseded) tasks `[x]`, all U/I checks passing, all questions Q-01…Q-09 resolved by ADRs, superseded state-volume behavior absent from code/docs, and no drift between requirements, design, tasks, and code. Gated Podman and Docker integration suites are run for enabled providers before final acceptance.
+All active (non-superseded) tasks `[x]`, all U/I checks passing, all questions Q-01…Q-11 resolved by ADRs, superseded state-volume behavior absent from code/docs, and no drift between requirements, design, tasks, and code. Gated Podman and Docker integration suites are run for enabled providers before final acceptance.

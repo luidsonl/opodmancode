@@ -8,13 +8,13 @@
 | --- | --- |
 | Document ID | SDD-OC-001 |
 | Design subject | Opodman Code CLI |
-| Version | 1.6 |
-| Status | Accepted design for directory-scoped v1 with active-provider isolation |
-| Date of issue | 2026-11-30 |
+| Version | 1.9 |
+| Status | Accepted design for directory-scoped v1 with active-provider isolation and configurable host clipboard forwarding |
+| Date of issue | 2026-12-01 |
 | Audience | Implementers, testers, maintainers, adapter authors, security reviewer |
 | Scope | Whole system: Go CLI + OpenCode agent + Podman/Docker providers |
 | Workflow role | Design artifact; requirements in `specs/requirements.md`, work order in `specs/tasks.md` |
-| Out of scope | Other agents/providers; state volumes; container recreation; host credential sharing; network policy/enforcement (ADR-0005) |
+| Out of scope | Other agents/providers; state volumes; container recreation; host credential sharing; network policy/enforcement (ADR-0005); clipboard reads or sandbox clipboard shims (ADR-0012) |
 
 ### Revision history
 
@@ -31,6 +31,8 @@
 | 1.5 | 2026-11-29 | `env rm/remove NAME` now asks for a typed `yes` confirmation; `--force` remains the non-interactive bypass. |
 | 1.6 | 2026-11-30 | Closed the Docker scope question with ADR-0010: Docker is executable, the global active provider isolates other-provider environments, runtime checks require the active runtime, and `--provider` mismatches fail explicitly. |
 | 1.7 | 2026-11-30 | ADR-0011: `config provider auto` resolves Podman if available else Docker, persists the concrete active provider, and fails actionably when neither runtime is installed. No ongoing runtime fallback. |
+| 1.8 | 2026-12-01 | ADR-0012: host-side OSC 52 filtering forwards agent clipboard writes to the host clipboard; no sandbox shims, mounts, recreation, or clipboard reads. |
+| 1.9 | 2026-12-01 | ADR-0013: clipboard forwarding is a persisted global setting (`on`/`off`, default `on`) controlled by `config clipboard`; disabling passes OSC 52 through without touching environments. |
 
 ## 1. Introduction
 
@@ -41,6 +43,8 @@ Opodman Code is a CLI that opens an AI coding agent inside a persistent, isolate
 ### 1.2 Scope
 
 v1 supports **OpenCode** with **Podman or Docker** as the sandbox provider. Global config selects one active provider (ADR-0010, ADR-0011); `auto` resolves Podman if available else Docker and persists the concrete provider. Environments of the inactive provider remain stored but are not selectable or operable until the user switches back.
+
+Clipboard copy from a launched agent reaches the host clipboard through a host-side OSC 52 filter when the host has a supported clipboard tool and the global setting is `on` (ADR-0012, ADR-0013). `config clipboard off` disables forwarding and passes launch output through unchanged. This is one-way forwarding from the sandbox to the host; clipboard reads and sandbox clipboard shims are out of scope.
 
 ### 1.3 Goals and non-goals
 
@@ -54,6 +58,7 @@ v1 supports **OpenCode** with **Podman or Docker** as the sandbox provider. Glob
 6. Least-privilege filesystem and container ownership; no host credential sharing; no network restriction claim.
 7. Versioned, validated JSON configuration and actionable errors.
 8. Unit tests that do not require Podman or Docker.
+9. Agent clipboard copies reach the host clipboard when the host provides a supported clipboard tool and forwarding is enabled.
 
 **Non-goals (v1)**
 
@@ -62,11 +67,12 @@ v1 supports **OpenCode** with **Podman or Docker** as the sandbox provider. Glob
 - `init`, `setup`, `auth`, `completion`, `volumes`, or `ports` commands.
 - Network rules, port management, or outbound enforcement claims (ADR-0005).
 - Modifying or deleting files in the user's project directory.
+- Reading the host clipboard, clipboard shims/daemons in the sandbox, or clipboard mounts (ADR-0012).
 
 ### 1.4 Design constraints (invariants)
 
 1. Environments are scoped to a canonical host directory and cover its descendants; they are not tied to a language or framework.
-2. Core packages depend only on `Agent` and `SandboxProvider` interfaces.
+2. Core packages depend on interfaces, never concrete adapters: `Agent`, `SandboxProvider`, and narrow core-declared interfaces such as `ClipboardFilter`.
 3. No disposable containers; no silent recreation; no state-preservation claim.
 4. The host directory is mounted at `/workspace`; the application never writes to or deletes host project files.
 5. Manage only containers positively identified as ours by ownership labels.
@@ -149,12 +155,13 @@ flowchart LR
   CLI --> Dir["Canonical project directory"]
   CLI --> Cfg["~/.config/opodmancode/"]
   CLI --> Img["Supported base images"]
+  CLI --> HostClip["Host clipboard tool"]
   Runtime --> Container[("Persistent container")]
   Container --> Workspace["/workspace bind mount"]
   Container --> MCP["Host services via provider networking"]
 ```
 
-The CLI reads/writes its own config, asks the active provider to manage labelled containers, and passes the project directory as a bind mount. It never writes to the project directory itself.
+The CLI reads/writes its own config, asks the active provider to manage labelled containers, and passes the project directory as a bind mount. It never writes to the project directory itself. When clipboard forwarding is enabled, launch output is scanned for OSC 52 clipboard sequences and applied with the host clipboard tool; other output passes through (ADR-0012, ADR-0013).
 
 ### 4.2 Composition view
 
@@ -164,16 +171,19 @@ Governs: Composition viewpoint. Addresses: DC-02.
 flowchart TB
   CMP01["CMP-01 cmd (Cobra)"] --> CMP02["CMP-02 app resolver"]
   CMP01 --> CMP10["CMP-10 runtime detection"]
+  CMP01 --> CMP11["CMP-11 clipboard filter"]
   CMP02 --> CMP03["CMP-03 environment"]
   CMP02 --> CMP04["CMP-04 config"]
   CMP02 --> CMP09["CMP-09 terminal"]
   CMP03 --> CMP05["CMP-05 directory scope"]
   CMP03 --> CMP07["CMP-07 agent registry + opencode"]
   CMP03 --> CMP08["CMP-08 sandbox registry + podman/docker"]
+  CMP03 --> CMP11
   CMP07 --> IF02["IF-02 Sandbox interface"]
   CMP08 --> IF03["IF-03 SandboxProvider interface"]
   CMP08 --> CMP05
   CMP08 --> CMP10
+  CMP11 --> IF09["IF-09 Host clipboard tool"]
 ```
 
 | ID | Component | Responsibility | Realised as |
@@ -187,6 +197,7 @@ flowchart TB
 | CMP-08 | Sandbox side | Registry, SandboxProvider interface, Podman/Docker adapters | `internal/sandbox`, `internal/sandbox/podman`, `internal/sandbox/docker` |
 | CMP-09 | Terminal | TTY detection, stdio forwarding, signal handling | `internal/terminal` |
 | CMP-10 | Runtime detection | Probe Podman and Docker; require the active runtime and report the other as diagnostic | `internal/runtime` |
+| CMP-11 | Clipboard filter | Scan launch output for OSC 52, apply payloads to the host clipboard when enabled, pass other output through | `internal/clipboard` |
 
 ### 4.3 Logical view
 
@@ -202,8 +213,9 @@ Governs: Logical viewpoint. Addresses: DC-02, DC-03.
 | `SandboxConfig` | Value | Image, labels, mount, network mode | Immutable parts chosen at creation; no state volume. |
 | `AgentConfig` / `LaunchOptions` | Value | Agent version/config and launch arguments | Adapter-owned fields. |
 | `ExecOptions` / `ShellOptions` | Value | Working directory, env, TTY, stdio | `/workspace` for the environment root or `/workspace/<relative>` for a covered descendant; no shell strings. |
-| `GlobalConfig` / `EnvironmentConfig` | Entities | Versioned persistent JSON | Validate on load and before write; global defaults include the active provider. |
+| `GlobalConfig` / `EnvironmentConfig` | Entities | Versioned persistent JSON | Validate on load and before write; global settings include the active provider and clipboard toggle. |
 | `Registry<T>` | Generic | Resolve identifier → adapter instance | Unsupported id fails explicitly. |
+| `ClipboardFilter` | Interface | Wrap an agent's stdout with OSC 52 forwarding | One-way only; never reads the host clipboard; returns the original writer when unavailable or disabled. |
 
 Conceptual contracts:
 
@@ -233,18 +245,19 @@ Registries are populated at the composition root. Capability checks live in adap
 
 Governs: Dependency viewpoint. Addresses: DC-03. Row depends on column.
 
-| Depends on | CMP-01 | CMP-02 | CMP-03 | CMP-04 | CMP-05 | CMP-07 | CMP-08 | CMP-10 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| CMP-01 CLI | — | X | | | | | | X |
-| CMP-02 App | | — | X | X | | X | X | |
-| CMP-03 Environment | | | — | X | X | X | X | |
-| CMP-04 Config | | | | — | | | | |
-| CMP-05 Directory scope | | | | X | — | | | |
-| CMP-07 Agent / OpenCode | | | | | | — | X (via `Sandbox`) | |
-| CMP-08 Sandbox / Podman-Docker | | | | | X | | — | X |
-| CMP-10 Runtime detection | | | | | | | | — |
+| Depends on | CMP-01 | CMP-02 | CMP-03 | CMP-04 | CMP-05 | CMP-07 | CMP-08 | CMP-10 | CMP-11 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| CMP-01 CLI | — | X | | | | | | X | X |
+| CMP-02 App | | — | X | X | | X | X | | |
+| CMP-03 Environment | | | — | X | X | X | X | | X (interface) |
+| CMP-04 Config | | | | — | | | | | |
+| CMP-05 Directory scope | | | | X | — | | | | |
+| CMP-07 Agent / OpenCode | | | | | | — | X (via `Sandbox`) | | |
+| CMP-08 Sandbox / Podman-Docker | | | | | X | | — | X | |
+| CMP-10 Runtime detection | | | | | | | | — | |
+| CMP-11 Clipboard filter | | | | | | | | | — |
 
-Cycles: none. Core must not import adapter packages; registration happens in `cmd`.
+Cycles: none. Core must not import adapter packages; registration happens in `cmd`. `internal/environment` depends only on the `ClipboardFilter` interface it declares; `cmd` injects `internal/clipboard` (ADR-0012).
 
 ### 4.5 Information view
 
@@ -252,11 +265,12 @@ Governs: Information viewpoint. Addresses: DC-04.
 
 | ID | Entity | Key attributes | Store | Classification | Retention |
 | --- | --- | --- | --- | --- | --- |
-| ENT-01 | Global config | `version`, defaults, directory→last-used map | `~/.config/opodmancode/config.json` | User config | Until changed by user |
+| ENT-01 | Global config | `version`, defaults, clipboard setting, directory→last-used map | `~/.config/opodmancode/config.json` | User config | Until changed by user |
 | ENT-02 | Environment config | `id`, `name`, canonical directory, agent, provider, image, network mode, container name | `~/.config/opodmancode/environments/<name>.json` | User config | Until `env rm` |
 | ENT-03 | Directory mount | canonical host, target `/workspace`, `rw` | Derived from ENT-02 | Authorization record | With environment |
 | ENT-05 | Sandbox state | container id/name, labels, status | Active provider runtime | Operational | With container |
 | ENT-06 | Secrets | none stored | Not applicable | Must never be persisted in config or logs | — |
+| ENT-07 | Clipboard payload | OSC 52 text, transient in process memory | Not persisted; never logged | Sensitive user data | Duration of one clipboard write |
 
 Global config (v2):
 
@@ -269,6 +283,7 @@ Global config (v2):
     "image": "debian:12-slim",
     "network": "default"
   },
+  "clipboard": "on",
   "directory_environments": {
     "/home/user/projects/api": "curious_otter"
   }
@@ -294,11 +309,13 @@ Environment config (v3):
 }
 ```
 
-Validation on load and before writes: supported agent/active provider/image/network mode, canonical absolute directory, effective `/workspace` mount, missing fields, duplicate ids/names, version mismatches. Unknown fields are preserved when discarding them could destroy future-version data. Global v1 configs gain defaults and an empty directory map. Environment configs from the state-volume design are legacy and are skipped by listing/selection rather than silently migrated; the user is told to create a new environment. The environment config is the canonical record of the directory it can access, its name, and its creation metadata; the container mirrors those values as labels.
+Validation on load and before writes: supported agent/active provider/image/network mode, clipboard setting (`on`/`off`, defaulting to `on` when absent), canonical absolute directory, effective `/workspace` mount, missing fields, duplicate ids/names, version mismatches. Unknown fields are preserved when discarding them could destroy future-version data. Global v1 configs gain defaults and an empty directory map. Environment configs from the state-volume design are legacy and are skipped by listing/selection rather than silently migrated; the user is told to create a new environment. The environment config is the canonical record of the directory it can access, its name, and its creation metadata; the container mirrors those values as labels.
 
 **Generated names (ADR-0008):** automatic names use a random adjective + animal pair (`curious_otter`, `brave_panda`) with collision checks. `--name` overrides generation. Names allow lowercase letters, digits, `_` and `-` so they are safe as config filenames and container-name suffixes.
 
 **Persistence (ADR-0006, ADR-0009):** there is no named state volume and no `/state`. Agent binaries, configuration, credentials, caches, and user tools live in the container writable layer. Login is performed by OpenCode inside that layer; no CLI credential handling exists. Stop/start preserves them; `env rm` discards them. No preservation across recreation is claimed because recreation is not offered.
+
+**Clipboard (ADR-0012, ADR-0013):** clipboard text is one-way and transient. When the global `clipboard` setting is `on`, the launch output filter decodes OSC 52 payloads in memory, writes them with the host clipboard tool, and discards them; when it is `off`, no filter is installed and the sequences pass through unchanged. Nothing is written to environment config, logs, the workspace, or the container, and the setting requires no environment change. The system never reads the host clipboard.
 
 **Directory mount:** the canonical environment directory is the only host mount, bound read/write at `/workspace`. A descendant target directory maps to `/workspace/<relative>` and is rejected if it escapes the root. The app does not create, edit, or delete files in it. Host credentials, SSH, browser profiles, cloud credentials, and password stores are never implicitly mounted.
 
@@ -318,6 +335,7 @@ Governs: Patterns use viewpoint. Addresses: DC-02, DC-03.
 | Label-based ownership | CMP-08 | Positive identification of managed containers. |
 | Consent gate for destructive operations | CMP-01/03/08 | `env rm` prompts for typed `yes`; `--force` skips the prompt for non-interactive use. |
 | Context-aware process execution | CMP-08, CMP-09 | `os/exec` argv, stdio/TTY forwarding, signals. |
+| Streaming terminal filter | CMP-11 | Decode OSC 52 in launch output without buffering unbounded data; pass everything else through. |
 
 ### 4.7 Interface view
 
@@ -332,6 +350,7 @@ Governs: Interface viewpoint. Addresses: DC-01, DC-03, DC-09.
 | IF-05 | Podman/Docker CLI | External | CMP-08 | Lifecycle/exec argv, labels, network mode | Missing/unavailable active runtime, exit codes | No `sh -c` |
 | IF-06 | Host filesystem | External | CMP-05 | Canonical directory bind | Non-directory, symlink/traversal, sensitive path | Never write/delete host files |
 | IF-08 | Runtime detection | CMP-10 | CMP-01, CMP-08 | Probe Podman and Docker | Missing active runtime; other runtime diagnostic only | No fallback; argv only |
+| IF-09 | Host clipboard tool | External | CMP-11 | Write text on stdin | No supported tool, forwarding disabled, or write failure → pass sequence through | `wl-copy`/`xclip`/`xsel`/`clip.exe`/`pbcopy`; no reads |
 
 ```bash
 opodmancode                                  # help
@@ -362,10 +381,13 @@ opodmancode config provider podman|docker
 opodmancode config agent opencode
 opodmancode config image debian:12-slim|alpine:3.20
 opodmancode config network default|host
+opodmancode config clipboard on|off
 opodmancode version
 ```
 
 Without a path argument, directory commands use `$PWD`; `env ls/list` lists active-provider environments but marks the one used by `$PWD`. Without a name argument, `shell` and `exec` use the environment selected for that directory, including one inherited from a parent. `--provider` must match the active provider. Removed commands: `init`, `setup`, `auth`, `completion`, `volumes`, `env recreate`, `env current`, `ports`.
+
+Clipboard forwarding is controlled by `config clipboard on|off` (ADR-0013). When enabled and the host has a supported clipboard tool, launching an agent wraps its stdout with the OSC 52 filter; when disabled or when no tool exists, output is untouched (ADR-0012).
 
 ### 4.8 Interaction view
 
@@ -382,6 +404,8 @@ Governs: Interaction viewpoint. Addresses: DC-05.
 | Report current env | `whoami [PATH]` | No covering env → clear error; otherwise print name, id, scope, mapped workdir, selection source, and status. |
 | Remove environment | `env rm/remove NAME` | Prompt asks for typed `yes`; declining leaves everything untouched. Confirmation (or `--force`) removes only the owned container and config; clear every global pointer that referenced NAME. |
 | Switch active provider | `config provider auto|podman|docker` | `auto` resolves Podman if available else Docker and persists the concrete provider; explicit podman/docker require that runtime. The change is rejected before saving when no usable runtime is available. The other runtime is reported as diagnostic only. Inactive-provider envs stay stored but blocked. |
+| Copy from agent | agent emits OSC 52 on launch output | No host clipboard tool → sequence passes through unchanged; host write failure → sequence passes through; forwarding disabled → sequence passes through; launch never fails because of clipboard forwarding. |
+| Configure clipboard | `config clipboard on` or `config clipboard off` | Unsupported value → actionable error before saving; valid change persists without recreating environments or changing mounts. |
 
 Launch sequence:
 
@@ -409,8 +433,9 @@ sequenceDiagram
     E->>SP: Attach and start if stopped
   end
   E->>AG: ensure installed/configured
-  AG->>SP: Launch with mapped WorkingDir
+  AG->>SP: Launch with mapped WorkingDir and filtered stdout (CMP-11)
   SP->>P: active-provider exec --workdir /workspace[/relative] ...
+  CMP11-->>HostClip: write decoded OSC 52 text
 ```
 
 Failure paths name the failing dependency, directory, environment, or container. No unowned container is ever attached, stopped, or removed. A container with generic ownership labels but different `environment-id`/`environment-name` returns `sandbox.ErrOwnershipMismatch`; core never treats that as an absent container and never falls back to creation or deletion.
@@ -429,7 +454,7 @@ Governs: State dynamics viewpoint. Addresses: DC-05.
 
 Directory selection is a separate state machine per canonical path and active provider: `None → Inherited` picks the deepest covering active-provider environment; `None → Selected` requires creating or explicitly choosing an environment; `Inherited → Selected` via `env use NAME [PATH]` or a successful launch updates only config; removing the selected env clears every pointer that referenced it. `--env` overrides selection for one command and never mutates the stored pointer. Legacy state-volume environments and inactive-provider environments are ignored for selection and never auto-selected.
 
-Persistence: installed agent files, authentication state, caches, and user tools survive stop/start in the container writable layer. There is no recreation path and no claim that data survives container removal.
+Persistence: installed agent files, authentication state, caches, and user tools survive stop/start in the container writable layer. There is no recreation path and no claim that data survives container removal. Clipboard payloads are not part of any persisted state.
 
 ### 4.10 Resource view
 
@@ -443,6 +468,7 @@ Governs: Resource viewpoint. Addresses: DC-08.
 | Host directory | Canonical existing directory, mounted at `/workspace` | Read/write in container; app never writes/deletes host files. |
 | Network | Active-provider default networking or `--network host` at creation | No rules, ports, or enforcement (ADR-0005). |
 | Terminal | TTY forwarding for interactive sessions | Signal handling and stdio forwarding required. |
+| Host clipboard tool | Optional; one of `wl-copy`, `xclip`, `xsel`, `clip.exe`, or `pbcopy` | Best-effort; absence or failure never blocks launch (ADR-0012). |
 | Secrets | None stored in config/logs | In-sandbox login only via agent/`shell`/`exec` (ADR-0009); no `auth` command; host credentials never copied or mounted. |
 
 ## 5. Design rationale
@@ -465,6 +491,8 @@ Governs: Resource viewpoint. Addresses: DC-08.
 | DR-014 | Nearest covering directory + explicit per-directory default | Exact-directory only; newest-created wins | Reuses parent mounts safely, maps descendants into `/workspace`, and reports ambiguity instead of guessing. | DC-05, DC-09 | 4.5, 4.8, 4.9, ADR-0008 |
 | DR-015 | Discoverable selection with `current` marker and plain aliases | Terse `*` marker; `env ls`/`env rm` only | Users can see which environment a directory uses, choose another explicitly, and discover removal without guessing command names. | DC-05, DC-09 | 4.7, 4.8, U-17 |
 | DR-016 | Global active provider with blocked other-provider envs | Mixed selection; environment conversion | Isolation is predictable and preserves both runtimes' containers; users switch providers to manage them. Auto resolves and persists concrete (ADR-0011), not ongoing fallback. | DC-03, DC-05, DC-08 | 4.8, 4.9, ADR-0010, ADR-0011 |
+| DR-017 | Host-side OSC 52 filter for clipboard forwarding | Container shims; workspace file bridge; terminal-only OSC 52 | OpenCode emits OSC 52 and never calls native clipboard tools, and existing containers cannot gain mounts; filtering the launch stream is the only approach that works without recreation. One-way and best-effort. | DC-04, DC-06 | 4.1, 4.2, 4.7, 4.8, ADR-0012 |
+| DR-018 | Configurable clipboard forwarding with a global `on`/`off` setting | Always-on filter; per-launch flag; per-environment setting | Users can opt out without recreating environments or changing mounts; the default stays `on`, so existing behavior is preserved. | DC-04, DC-06 | 4.2, 4.5, 4.7, 4.8, ADR-0013 |
 
 Assumptions: at least one supported runtime CLI remains available on the target host and the configured active runtime is installed; one developer owns the config directory; v1 runs locally. If these fail, revisit DR-002, DR-007, DR-010, and DR-016.
 
@@ -504,12 +532,14 @@ Assumptions: at least one supported runtime CLI remains available on the target 
 | R-15 | `os/exec` argv, TTY, context, signals | IF-05, CMP-09, DR-002 | 4.8 | I-04, I-05 |
 | R-16 | Registries and compatibility checks | CMP-07/08, DR-003, DR-011 | 4.3, 4.4 | U-04, U-05, U-19 |
 | R-17 | Actionable errors; explicit behavior | IF-01, §4.8 failure paths, DR-016 | 4.7, 4.8 | U-10, U-11, U-14, U-18 |
-| R-18 | Test strategy: unit w/o runtimes, gated integration | §10 | 10 | U-01…U-08, U-10…U-19, I-01…I-08, I-10…I-14, D-01…D-05 |
+| R-18 | Test strategy: unit w/o runtimes, gated integration | §10 | 10 | U-01…U-08, U-10…U-21, I-01…I-08, I-10…I-14, D-01…D-05 |
 | R-19 | Selectable base images | ENT-02, DR-007, ADR-0002 | 4.5 | U-06 |
 | R-20 | Active-runtime detection; auto resolution persists concrete; inactive runtime diagnostic only | CMP-01/08/10, IF-08, ADR-0010/0011 | 4.2, 4.7 | U-11, U-14, U-18 |
-| R-22 | Global config defaults and `config` command | ENT-01, IF-01, DR-013, ADR-0007/0010/0011 | 4.5, 4.7 | U-01, U-10, U-14, U-18 |
+| R-22 | Global config defaults and `config` command | ENT-01, IF-01, DR-013, ADR-0007/0010/0011/0013 | 4.5, 4.7 | U-01, U-10, U-14, U-18, U-21 |
 | R-23 | Creation-time network mode | ENT-02, IF-03/05, DR-006, ADR-0005/0007/0010 | 4.5, 4.7, 4.10 | U-13, U-14, I-12, D-04 |
 | R-24 | Environment name, directory, and metadata record mirrored on the container | ENT-02, IF-03/05, DR-014, ADR-0008 | 4.5, 4.7 | U-13, U-15, U-16, I-12 |
+| R-25 | Host clipboard forwarding from agent OSC 52 output | ENT-07, CMP-11, IF-09, DR-017, ADR-0012 | 4.1, 4.2, 4.5, 4.7, 4.8, 4.10 | U-20 |
+| R-26 | Configurable clipboard forwarding setting | ENT-01, CMP-11, IF-09, DR-018, ADR-0013 | 4.2, 4.5, 4.7, 4.8 | U-21 |
 
 Untraced design elements: none. Unallocated requirements: none.
 
@@ -528,6 +558,8 @@ Each answered question moves into the affected section and is recorded as an ADR
 | Q-07 | How should child directories select an environment and how should it be named? | Project owner | Phase 8 | Answered — ADR-0008 (refines Q-02/Q-06): nearest covering directory, explicit per-directory default, `whoami`, animal names, metadata in env config mirrored on labels |
 | Q-08 | How should Docker be executed and how should environments of different providers be isolated? | Project owner | Phase 13 | Answered — ADR-0010: Docker is executable, global active provider blocks other-provider selection, active runtime required, no ongoing fallback, `--provider` mismatch rejected |
 | Q-09 | How should a default provider be chosen when the configured default runtime is unavailable? | Project owner | Phase 14 | Answered — ADR-0011: `auto` resolves Podman if available else Docker and persists the concrete provider; fails actionably if neither is installed |
+| Q-10 | How should clipboard copies from inside a sandbox reach the host clipboard without recreation, extra mounts, or container-side shims? | Project owner | Phase 15 | Answered — ADR-0012: host-side OSC 52 filter on launch output; best-effort one-way forwarding, pass through on missing tool or failure |
+| Q-11 | Should clipboard forwarding be always on, or user-configurable, and at what scope? | Project owner | Phase 16 | Answered — ADR-0013: global persisted `clipboard` setting (`on`/`off`), default `on`, controlled by `config clipboard`; no environment changes |
 
 ## 9. Implementation plan
 
@@ -559,6 +591,8 @@ Unit tests — no Podman or Docker required:
 | U-17 | Directory-scoped `env use`, `env ls/list` with `current`/`--env`/stale handling, and `env rm/remove` aliases |
 | U-18 | Active-provider config switching, `--provider` mismatch rejection, provider filtering, and blocked selection of inactive-provider envs |
 | U-19 | Docker adapter argv/label/mount/network/ownership behavior and registry/compatibility declaration |
+| U-20 | OSC 52 parsing (BEL/ST, split writes, whitespace, multiple sequences, bounded size), pass-through for non-clipboard output and on missing/failed host tool, host command selection, and launch wiring |
+| U-21 | Clipboard setting defaults to `on`, accepts only `on`/`off`, persists across load/save, is applied by `config clipboard`, and injects the filter only when enabled |
 
 Podman integration tests — separate and gated:
 
@@ -603,6 +637,8 @@ Docker integration tests — separate and gated behind the Docker integration bu
 - [x] `config` manages global defaults and the active provider; inactive-provider envs stay stored but blocked; runtime checks require the active provider; `--provider` mismatches fail explicitly. (U-01, U-14, U-11, U-18)
 - [x] `init`, `setup`, `auth`, `completion`, `volumes`, `env recreate`, `env current`, and `ports` are not registered; authentication stays in-sandbox via agent/`shell`/`exec`. (U-10, I-06, ADR-0009)
 - [x] Validated, versioned config; actionable errors; no plaintext secrets. (U-01, U-14, code review)
+- [x] Agent OSC 52 clipboard writes reach the host clipboard when a supported host tool exists; missing tools and write failures pass the sequence through without failing launch; no container shims, mounts, recreation, or clipboard reads. (U-20, ADR-0012)
+- [x] Clipboard forwarding is controlled by a persisted global `on`/`off` setting (default `on`); disabling passes OSC 52 through and never recreates environments or changes mounts. (U-21, ADR-0013)
 - [x] Unit tests accompany each task wherever behavior is testable without Podman or Docker, with justification for exceptions.
 - [x] Full unit suite without Podman/Docker and gated Podman/Docker integration suites as specified above (Docker gated suite passed in this environment; Podman gated suite compiled/skipped cleanly because Podman was not installed).
 - [x] GitHub Actions runs unit vet/build/tests on push/PR using `go-version-file: go.mod`; separate jobs run gated Docker integration and Docker-only/Podman-only CLI smoke tests that validate auto provider resolution; Podman integration remains gated and separate.
@@ -635,3 +671,6 @@ Docker integration tests — separate and gated behind the Docker integration bu
 | ADR-0008 | Inherited directory environments, explicit defaults, `whoami`, and animal names. |
 | ADR-0009 | In-sandbox authentication via agent/`shell`/`exec`, with no `auth` command; supersedes ADR-0003's CLI mechanism. |
 | ADR-0010 | Docker provider and global active-provider isolation; refines ADR-0007. |
+| ADR-0011 | Auto provider selection resolves and persists a concrete provider; refines ADR-0010. |
+| ADR-0012 | Host-side OSC 52 clipboard forwarding; one-way, best-effort, no sandbox shims or mounts. |
+| ADR-0013 | Clipboard forwarding is a persisted global `on`/`off` setting; refines ADR-0012. |

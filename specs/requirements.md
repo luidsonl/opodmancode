@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Accepted — directory launcher with active-provider isolation |
+| Status | Accepted — directory launcher with active-provider isolation and configurable host clipboard forwarding |
 | Role in SDD | **What / why** artifact. Design is in `SDD.md`; ordered work is in `tasks.md`. |
 
 Requirements use EARS form: `WHEN <event/condition> THE SYSTEM SHALL <behavior>`. IDs match the traceability matrix in `SDD.md` §7. Implementation detail belongs in `SDD.md`, not here.
@@ -11,7 +11,7 @@ Requirements use EARS form: `WHEN <event/condition> THE SYSTEM SHALL <behavior>`
 
 A Go CLI that opens AI coding agents in persistent, isolated development environments. v1 supports OpenCode as the agent and Podman or Docker as the sandbox provider. The global config selects one active provider; environments of the inactive provider remain stored but are not selectable. A canonical host directory is a **volume scope**: it may have several environments, each with its own persistent container. `opodmancode PATH` reopens the last-used active-provider environment for that directory or creates one on first use.
 
-**Out of scope:** other agents/providers; disposable containers; host credential sharing; state volumes and container recreation; network policy, `ports`, or outbound enforcement; writing to or deleting files in the host project directory.
+**Out of scope:** other agents/providers; disposable containers; host credential sharing; state volumes and container recreation; network policy, `ports`, or outbound enforcement; writing to or deleting files in the host project directory; reading the host clipboard, clipboard shims/daemons in the sandbox, or clipboard mounts (ADR-0012).
 
 ## Requirements
 
@@ -180,7 +180,7 @@ Verified by U-10, U-11, U-14 and failure-path review in `SDD.md` §4.8.
 - WHEN Podman integration tests run, THE SYSTEM SHALL gate them separately and cover persistence, reuse, directory mounts, ownership, network mode, and container-only removal.
 - WHEN Docker integration tests run, THE SYSTEM SHALL gate them separately and cover the same core lifecycle/ownership guarantees for the Docker adapter.
 
-Verified by U-01…U-08, U-10…U-19 and I-01…I-08, I-10…I-14 plus Docker-gated integration; no network restriction test is claimed (ADR-0005).
+Verified by U-01…U-08, U-10…U-21 and I-01…I-08, I-10…I-14 plus Docker-gated integration; no network restriction test is claimed (ADR-0005).
 
 ### R-19 — Selectable base images
 
@@ -201,13 +201,13 @@ Verified by U-11, U-14, U-18; ADR-0010 records active-provider isolation and ADR
 
 ### R-22 — Global config defaults
 
-- WHEN `config` is invoked, THE SYSTEM SHALL display the effective active provider, agent, image, and network defaults.
-- WHEN `config provider|agent|image|network` is invoked, THE SYSTEM SHALL update only global defaults.
+- WHEN `config` is invoked, THE SYSTEM SHALL display the effective active provider, agent, image, network defaults, and clipboard setting.
+- WHEN `config provider|agent|image|network|clipboard` is invoked, THE SYSTEM SHALL update only that global setting.
 - WHEN `config provider podman|docker` is invoked, THE SYSTEM SHALL require that provider's runtime and SHALL reject the change before saving when it is missing.
 - WHEN `config provider auto` is invoked, THE SYSTEM SHALL resolve and persist a concrete provider using Podman-then-Docker runtime availability and SHALL reject the change before saving when neither runtime is installed.
 - WHEN a default is used for creation, THE SYSTEM SHALL validate it before creating a container.
 
-Verified by U-01, U-14, U-10, U-18; ADR-0007 records defaults, ADR-0010 records the active provider, and ADR-0011 records auto resolution.
+Verified by U-01, U-14, U-10, U-18, U-21; ADR-0007 records defaults, ADR-0010 records the active provider, ADR-0011 records auto resolution, and ADR-0013 records the clipboard setting.
 
 ### R-23 — Creation-time network mode
 
@@ -225,3 +225,24 @@ Verified by U-13, U-14, I-12, D-04; ADR-0005 and ADR-0006 record the scope.
 - WHEN `env ls` or `whoami` is invoked, THE SYSTEM SHALL present the stored name and metadata without modifying it.
 
 Verified by U-13, U-15, U-16, I-12; ADR-0008 records the naming and metadata model.
+
+### R-25 — Host clipboard forwarding
+
+- WHEN clipboard forwarding is enabled and a launched agent emits an OSC 52 clipboard sequence on its terminal output, THE SYSTEM SHALL decode the payload and write it to the host clipboard using a supported host clipboard tool.
+- WHEN the host has no supported clipboard tool, THE SYSTEM SHALL pass the original terminal output through unchanged and SHALL NOT fail the launch.
+- WHEN writing to the host clipboard fails, THE SYSTEM SHALL forward the original OSC 52 sequence unchanged.
+- WHEN terminal output does not contain an OSC 52 clipboard sequence, THE SYSTEM SHALL forward it unchanged.
+- WHEN an OSC 52 clear sequence is received, THE SYSTEM SHALL consume it without modifying the host clipboard.
+- THE SYSTEM SHALL NOT read the host clipboard, install clipboard shims or daemons in the sandbox, add clipboard mounts, or persist or log clipboard payloads.
+
+Verified by U-20; ADR-0012 records the host-side filter and the rejection of container-side shims. R-26 controls whether forwarding is enabled.
+
+### R-26 — Clipboard forwarding setting
+
+- THE SYSTEM SHALL persist a global clipboard-forwarding setting with values `on` and `off`, defaulting to `on` when unset.
+- WHEN the setting is `off`, THE SYSTEM SHALL NOT intercept OSC 52 sequences and SHALL forward launch output unchanged.
+- WHEN the setting is `on` and a supported host clipboard tool exists, THE SYSTEM SHALL forward OSC 52 writes as described in R-25.
+- THE SYSTEM SHALL reject an unsupported clipboard value with an actionable error and leave the stored setting unchanged.
+- WHEN the setting changes, THE SYSTEM SHALL apply it to subsequent launches without recreating environments, changing mounts, or modifying environment config.
+
+Verified by U-21; ADR-0013 records the toggle and its relationship to ADR-0012.

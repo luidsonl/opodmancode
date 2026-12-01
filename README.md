@@ -125,6 +125,7 @@ opodmancode config provider auto|podman|docker
 opodmancode config agent opencode
 opodmancode config image debian:12-slim|alpine:3.20
 opodmancode config network default|host
+opodmancode config clipboard on|off
 ```
 
 Commands removed from v1: `init`, `setup`, `auth`, `completion`, `volumes`, `env recreate`, `env current`, and `ports`.
@@ -136,6 +137,7 @@ Commands removed from v1: `init`, `setup`, `auth`, `completion`, `volumes`, `env
 - Base image, provider, mount, and network mode are chosen at creation. Changing them means creating another environment; there is no recreation path.
 - v1 has no network rules or outbound enforcement. Containers use the active provider's default networking unless `--network host` is chosen at creation. See [ADR-0005](docs/adr/0005-no-network-policy-in-v1.md).
 - Switching the global active provider requires that provider's runtime. The other runtime is reported by `config` as diagnostic only; there is no fallback and no cross-provider migration.
+- Copy from OpenCode is forwarded from the sandbox to the host clipboard by filtering OSC 52 on the launch output. The host needs `wl-copy` (Wayland), `xclip`/`xsel` (X11), `clip.exe` (WSL/Windows), or `pbcopy` (macOS). If none exists, output is unchanged. Forwarding is on by default and can be turned off with `config clipboard off`; disabling it passes the sequence through without recreating environments or changing mounts. No clipboard shims, mounts, reads, or logs are added; see [ADR-0012](docs/adr/0012-host-osc52-clipboard.md) and [ADR-0013](docs/adr/0013-configurable-clipboard.md).
 
 ## Development
 

@@ -44,6 +44,8 @@ Requirements / design elements / tests affected.
 | [ADR-0009](0009-in-sandbox-auth-without-auth-command.md) | In-sandbox authentication without an `auth` command | Q-04 | Accepted — supersedes ADR-0003's CLI mechanism |
 | [ADR-0010](0010-docker-provider-and-active-provider.md) | Docker provider and global active-provider isolation | New scope decision | Accepted |
 | [ADR-0011](0011-auto-provider-selection.md) | Auto provider selection resolves and persists a concrete provider | Q-09 | Accepted |
+| [ADR-0012](0012-host-osc52-clipboard.md) | Host-side OSC 52 clipboard forwarding | Q-10 | Accepted |
+| [ADR-0013](0013-configurable-clipboard.md) | Configurable host clipboard forwarding | Q-11 | Accepted |
 
 Notes:
 
@@ -52,4 +54,6 @@ Notes:
 - ADR-0007 is refined by ADR-0010: the stored provider is the global active provider, Docker becomes executable, and the earlier inert-Docker behavior is superseded. Other-provider environments stay stored but are blocked from selection and operations.
 - ADR-0010 front matter says "New scope question (not in original Q-01…Q-07)"; SDD §8 assigns this as Q-08 and is authoritative for the question id. ADR-0010 links predate D-01…D-05 being cataloged in SDD §10.1.
 - ADR-0011 refines ADR-0010: `auto` is accepted as input but resolves to and persists a concrete active provider (Podman preferred, then Docker). No ongoing runtime fallback or dynamic active-provider flip occurs after resolution.
+- ADR-0012 adds a host-side OSC 52 filter for clipboard forwarding. It does not change sandbox mounts, container creation, config versions, or provider behavior.
+- ADR-0013 refines ADR-0012: forwarding is a persisted global `on`/`off` setting (default `on`) managed by `config clipboard`, with no environment or mount changes.
 

@@ -56,6 +56,8 @@ network: default
 
 Change them with `opodmancode config provider|agent|image|network VALUE`. `provider` is the global active provider: `config provider docker` requires `docker` to be installed and rejects the change before saving when it is missing. If the other runtime is installed, `config` prints a diagnostic note; that runtime remains non-selectable while the current provider is active.
 
+Host clipboard forwarding is controlled by `opodmancode config clipboard on|off` (default `on`). Turning it off passes OSC 52 sequences through unchanged on the next launch; it never recreates environments or changes mounts.
+
 Environments of the inactive provider stay stored but are not listed, selected, or operated until you run `config provider` to switch back. `--provider` on create/launch must match the active provider; a mismatch fails before any sandbox change and does not switch providers.
 
 ## 3. First launch
@@ -209,6 +211,7 @@ A quick manual smoke test is the sequence in section 3, followed by `whoami`, `s
 - **`managed sandbox ownership mismatch`** — a labelled container belongs to a different environment. Opodman Code will not start, stop, or remove it; inspect the environment config and container labels before changing anything.
 - **`remove an environment`** — run `env rm NAME` (or `env remove NAME`) and type `yes` at the prompt; nothing is removed if you decline. Use `--force` only in non-interactive scripts.
 - **OpenCode install fails** — check container network access and rerun launch; the installer runs inside the sandbox.
+- **Copy from inside the sandbox does not reach the host clipboard** — install a supported host tool: `wl-copy` (Wayland), `xclip`/`xsel` (X11), `clip.exe` (WSL/Windows), or `pbcopy` (macOS). Opodman Code forwards OSC 52 from the launch output only; it does not read the clipboard or install helpers in the container. See [ADR-0012](adr/0012-host-osc52-clipboard.md). To leave OSC 52 handling entirely to your terminal, run `opodmancode config clipboard off`; re-enable with `config clipboard on`.
 - **Permission denied on the mount** — both adapters use private SELinux relabelling (`:Z`); check that the provider/SELinux setup is healthy on your host.
 
 ## 10. Uninstalling
