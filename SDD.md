@@ -377,6 +377,7 @@ opodmancode shell [NAME]
 opodmancode exec [NAME] -- COMMAND [ARGS...]
 
 opodmancode config                         # global settings + environment defaults
+opodmancode config edit                     # interactive edit menu
 opodmancode config provider auto|podman|docker
 opodmancode config clipboard on|off
 opodmancode config agent opencode

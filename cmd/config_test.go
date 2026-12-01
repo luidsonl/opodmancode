@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -66,5 +67,29 @@ func TestEnvFactoriesClipboardSettingGatesFilter(t *testing.T) {
 	}
 	if manager.Clipboard != nil {
 		t.Fatal("clipboard filter was injected while the setting is off")
+	}
+}
+
+func TestConfigEditRequiresInteractiveTerminal(t *testing.T) {
+	deps := newCmdTestDeps(t)
+	_, err := executeRootCommand(deps, "", "config", "edit")
+	if err == nil || !strings.Contains(err.Error(), "interactive terminal") {
+		t.Fatalf("config edit error = %v, want interactive terminal error", err)
+	}
+}
+
+func TestConfigEditUpdatesValues(t *testing.T) {
+	deps := newCmdTestDeps(t)
+	orig := configIsTerminal
+	configIsTerminal = func(io.Reader) bool { return true }
+	t.Cleanup(func() { configIsTerminal = orig })
+
+	// Select network (5), set to host, then quit.
+	out := mustExecute(t, deps, "5\nhost\nq\n", "config", "edit")
+	if !strings.Contains(out, "Environment defaults") {
+		t.Fatalf("config edit output missing environment defaults: %q", out)
+	}
+	if got := storedGlobalConfig(t, deps).Defaults.Network; got != "host" {
+		t.Fatalf("stored network = %q, want host", got)
 	}
 }

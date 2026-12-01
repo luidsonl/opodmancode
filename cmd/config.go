@@ -1,15 +1,18 @@
 package cmd
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"opodmancode/internal/config"
 	"opodmancode/internal/image"
 	"opodmancode/internal/runtime"
+	"opodmancode/internal/terminal"
 )
 
 func addConfigCommands(root *cobra.Command, factories envFactories) {
@@ -27,6 +30,7 @@ func addConfigCommands(root *cobra.Command, factories envFactories) {
 	}
 
 	configCmd.AddCommand(
+		newConfigEditCommand(factories),
 		newDefaultCommand(factories, "provider", "global", []string{"auto", "podman", "docker"}, func(d *config.Defaults, value string) { d.Provider = value }),
 		newDefaultCommand(factories, "agent", "environment default", []string{"opencode"}, func(d *config.Defaults, value string) { d.Agent = value }),
 		newDefaultCommand(factories, "image", "environment default", image.Supported(), func(d *config.Defaults, value string) { d.Image = value }),
@@ -53,28 +57,11 @@ func newDefaultCommand(factories envFactories, name, scope string, allowed []str
 			next := cfg.Defaults
 			set(&next, args[0])
 			if name == "provider" {
-				report := detectRuntime(factories, cmd.Context())
-				if next.Provider == "auto" {
-					resolved, err := report.ResolveAuto()
-					if err != nil {
-						return err
-					}
-					next.Provider = string(resolved)
-				}
-				if err := report.ErrorForActive(runtime.Name(next.Provider)); err != nil {
-					return err
-				}
-				providerRegistry, err := providersFromFactories(factories)
+				resolved, err := applyProviderSetting(cmd, factories, next.Provider)
 				if err != nil {
 					return err
 				}
-				p, err := providerRegistry.Resolve(next.Provider)
-				if err != nil {
-					return err
-				}
-				if err := p.CheckAvailability(cmd.Context()); err != nil {
-					return err
-				}
+				next.Provider = resolved
 			}
 			if err := cfg.SetDefaults(next); err != nil {
 				return err
@@ -110,6 +97,194 @@ func newClipboardCommand(factories envFactories) *cobra.Command {
 			return printDefaults(cmd, factories, cfg)
 		},
 	}
+}
+
+func applyProviderSetting(cmd *cobra.Command, factories envFactories, value string) (string, error) {
+	report := detectRuntime(factories, cmd.Context())
+	if value == "auto" {
+		resolved, err := report.ResolveAuto()
+		if err != nil {
+			return "", err
+		}
+		value = string(resolved)
+	}
+	if err := report.ErrorForActive(runtime.Name(value)); err != nil {
+		return "", err
+	}
+	providerRegistry, err := providersFromFactories(factories)
+	if err != nil {
+		return "", err
+	}
+	p, err := providerRegistry.Resolve(value)
+	if err != nil {
+		return "", err
+	}
+	if err := p.CheckAvailability(cmd.Context()); err != nil {
+		return "", err
+	}
+	return value, nil
+}
+
+type configMenuItem struct {
+	key     string
+	scope   string
+	options []string
+}
+
+var configIsTerminal = terminal.IsTerminal
+
+func newConfigEditCommand(factories envFactories) *cobra.Command {
+	return &cobra.Command{
+		Use:   "edit",
+		Short: "Interactively edit global settings and environment defaults",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if !configIsTerminal(cmd.InOrStdin()) {
+				return fmt.Errorf("config edit requires an interactive terminal; use `opodmancode config <key> <value>`")
+			}
+			return runConfigEditor(cmd, factories)
+		},
+	}
+}
+
+func runConfigEditor(cmd *cobra.Command, factories envFactories) error {
+	items := []configMenuItem{
+		{key: "provider", scope: "global", options: []string{"auto", "podman", "docker"}},
+		{key: "clipboard", scope: "global", options: []string{config.ClipboardOn, config.ClipboardOff}},
+		{key: "agent", scope: "environment default", options: []string{"opencode"}},
+		{key: "image", scope: "environment default", options: image.Supported()},
+		{key: "network", scope: "environment default", options: []string{"default", "host"}},
+	}
+	reader := bufio.NewReader(cmd.InOrStdin())
+	out := cmd.OutOrStdout()
+	p := newConfigPalette(out)
+
+	for {
+		cfg, _, err := loadGlobalConfig(factories, cmd.Context())
+		if err != nil {
+			return err
+		}
+		if err := printDefaults(cmd, factories, cfg); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintln(out); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintln(out, p.paint(p.title, "Edit config")); err != nil {
+			return err
+		}
+		for i, item := range items {
+			current := configMenuValue(cfg, item.key)
+			line := fmt.Sprintf("  %s %s %-10s %s %s",
+				p.paint(p.value, fmt.Sprintf("[%d]", i+1)),
+				p.paint(p.label, item.scope+":"),
+				item.key,
+				p.paint(p.muted, "current="+current),
+				p.paint(p.muted, "options="+strings.Join(item.options, "|")),
+			)
+			if _, err := fmt.Fprintln(out, line); err != nil {
+				return err
+			}
+		}
+		if _, err := fmt.Fprintln(out, p.paint(p.muted, "  [q] quit")); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprint(out, p.paint(p.title, "Select item to edit: ")); err != nil {
+			return err
+		}
+		line, err := reader.ReadString('\n')
+		if err != nil && err != io.EOF {
+			return fmt.Errorf("read config selection: %w", err)
+		}
+		choice := strings.TrimSpace(strings.ToLower(line))
+		if choice == "" || choice == "q" || choice == "quit" {
+			return nil
+		}
+		idx := -1
+		if _, scanErr := fmt.Sscanf(choice, "%d", &idx); scanErr != nil || idx < 1 || idx > len(items) {
+			if _, err := fmt.Fprintln(cmd.ErrOrStderr(), p.paint(p.muted, "invalid selection; enter a number or q")); err != nil {
+				return err
+			}
+			if _, err := fmt.Fprintln(out); err != nil {
+				return err
+			}
+			continue
+		}
+		item := items[idx-1]
+		if err := editConfigItem(cmd, factories, reader, cfg, item, p); err != nil {
+			if _, writeErr := fmt.Fprintln(cmd.ErrOrStderr(), "error:", err); writeErr != nil {
+				return writeErr
+			}
+		}
+		if _, err := fmt.Fprintln(out); err != nil {
+			return err
+		}
+	}
+}
+
+func configMenuValue(cfg *config.Config, key string) string {
+	switch key {
+	case "provider":
+		return cfg.Defaults.Provider
+	case "agent":
+		return cfg.Defaults.Agent
+	case "image":
+		return cfg.Defaults.Image
+	case "network":
+		return cfg.Defaults.Network
+	case "clipboard":
+		return cfg.Clipboard
+	default:
+		return ""
+	}
+}
+
+func editConfigItem(cmd *cobra.Command, factories envFactories, reader *bufio.Reader, cfg *config.Config, item configMenuItem, p configPalette) error {
+	current := configMenuValue(cfg, item.key)
+	prompt := fmt.Sprintf("New value for %s (%s) [%s]: ", item.key, strings.Join(item.options, ", "), current)
+	if _, err := fmt.Fprint(cmd.OutOrStdout(), p.paint(p.title, prompt)); err != nil {
+		return err
+	}
+	line, err := reader.ReadString('\n')
+	if err != nil && err != io.EOF {
+		return fmt.Errorf("read %s value: %w", item.key, err)
+	}
+	value := strings.TrimSpace(line)
+	if value == "" {
+		return nil
+	}
+	if err := validateChoice(item.key, value, item.options); err != nil {
+		return err
+	}
+
+	if item.key == "clipboard" {
+		if err := cfg.SetClipboard(value); err != nil {
+			return err
+		}
+		return saveGlobalConfig(factories, cfg)
+	}
+
+	next := cfg.Defaults
+	switch item.key {
+	case "provider":
+		resolved, err := applyProviderSetting(cmd, factories, value)
+		if err != nil {
+			return err
+		}
+		next.Provider = resolved
+	case "agent":
+		next.Agent = value
+	case "image":
+		next.Image = value
+	case "network":
+		next.Network = value
+	default:
+		return fmt.Errorf("unknown config key %q", item.key)
+	}
+	if err := cfg.SetDefaults(next); err != nil {
+		return err
+	}
+	return saveGlobalConfig(factories, cfg)
 }
 
 type configPalette struct {
@@ -198,7 +373,11 @@ func printDefaults(cmd *cobra.Command, factories envFactories, cfg *config.Confi
 
 	report := detectRuntime(factories, cmd.Context())
 	if diag := report.DiagnosticForInactive(runtime.Name(defaults.Provider)); diag != "" {
-		_, err := fmt.Fprintln(cmd.ErrOrStderr(), p.paint(p.muted, "note: "+diag))
+		if _, err := fmt.Fprintln(cmd.ErrOrStderr(), p.paint(p.muted, "note: "+diag)); err != nil {
+			return err
+		}
+	}
+	if _, err := fmt.Fprintln(out, p.paint(p.muted, "Tip: run `opodmancode config edit` for an interactive menu.")); err != nil {
 		return err
 	}
 	return nil
