@@ -376,12 +376,12 @@ opodmancode whoami [PATH]                 # current env, name, scope, status
 opodmancode shell [NAME]
 opodmancode exec [NAME] -- COMMAND [ARGS...]
 
-opodmancode config
-opodmancode config provider podman|docker
+opodmancode config                         # global settings + environment defaults
+opodmancode config provider auto|podman|docker
+opodmancode config clipboard on|off
 opodmancode config agent opencode
 opodmancode config image debian:12-slim|alpine:3.20
 opodmancode config network default|host
-opodmancode config clipboard on|off
 opodmancode version
 ```
 
@@ -535,7 +535,7 @@ Assumptions: at least one supported runtime CLI remains available on the target 
 | R-18 | Test strategy: unit w/o runtimes, gated integration | §10 | 10 | U-01…U-08, U-10…U-21, I-01…I-08, I-10…I-14, D-01…D-05 |
 | R-19 | Selectable base images | ENT-02, DR-007, ADR-0002 | 4.5 | U-06 |
 | R-20 | Active-runtime detection; auto resolution persists concrete; inactive runtime diagnostic only | CMP-01/08/10, IF-08, ADR-0010/0011 | 4.2, 4.7 | U-11, U-14, U-18 |
-| R-22 | Global config defaults and `config` command | ENT-01, IF-01, DR-013, ADR-0007/0010/0011/0013 | 4.5, 4.7 | U-01, U-10, U-14, U-18, U-21 |
+| R-22 | Global settings and environment defaults via `config` | ENT-01, IF-01, DR-013, ADR-0007/0010/0011/0013 | 4.5, 4.7 | U-01, U-10, U-14, U-18, U-21 |
 | R-23 | Creation-time network mode | ENT-02, IF-03/05, DR-006, ADR-0005/0007/0010 | 4.5, 4.7, 4.10 | U-13, U-14, I-12, D-04 |
 | R-24 | Environment name, directory, and metadata record mirrored on the container | ENT-02, IF-03/05, DR-014, ADR-0008 | 4.5, 4.7 | U-13, U-15, U-16, I-12 |
 | R-25 | Host clipboard forwarding from agent OSC 52 output | ENT-07, CMP-11, IF-09, DR-017, ADR-0012 | 4.1, 4.2, 4.5, 4.7, 4.8, 4.10 | U-20 |

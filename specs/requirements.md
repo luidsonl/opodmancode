@@ -201,8 +201,9 @@ Verified by U-11, U-14, U-18; ADR-0010 records active-provider isolation and ADR
 
 ### R-22 — Global config defaults
 
-- WHEN `config` is invoked, THE SYSTEM SHALL display the effective active provider, agent, image, network defaults, and clipboard setting.
-- WHEN `config provider|agent|image|network|clipboard` is invoked, THE SYSTEM SHALL update only that global setting.
+- WHEN `config` is invoked, THE SYSTEM SHALL display global settings (active provider, clipboard) and environment defaults (agent, image, network).
+- WHEN `config provider|clipboard` is invoked, THE SYSTEM SHALL update only that global setting.
+- WHEN `config agent|image|network` is invoked, THE SYSTEM SHALL update only that environment default.
 - WHEN `config provider podman|docker` is invoked, THE SYSTEM SHALL require that provider's runtime and SHALL reject the change before saving when it is missing.
 - WHEN `config provider auto` is invoked, THE SYSTEM SHALL resolve and persist a concrete provider using Podman-then-Docker runtime availability and SHALL reject the change before saving when neither runtime is installed.
 - WHEN a default is used for creation, THE SYSTEM SHALL validate it before creating a container.

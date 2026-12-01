@@ -120,12 +120,12 @@ opodmancode whoami [PATH]                    # name, id, root, workdir, selectio
 opodmancode shell [NAME]
 opodmancode exec [NAME] -- COMMAND [ARGS...]
 
-opodmancode config                           # show global defaults and active provider
+opodmancode config                           # show global settings and environment defaults
 opodmancode config provider auto|podman|docker
+opodmancode config clipboard on|off
 opodmancode config agent opencode
 opodmancode config image debian:12-slim|alpine:3.20
 opodmancode config network default|host
-opodmancode config clipboard on|off
 ```
 
 Commands removed from v1: `init`, `setup`, `auth`, `completion`, `volumes`, `env recreate`, `env current`, and `ports`.

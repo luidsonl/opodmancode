@@ -54,7 +54,7 @@ image: debian:12-slim
 network: default
 ```
 
-Change them with `opodmancode config provider|agent|image|network VALUE`. `provider` is the global active provider: `config provider docker` requires `docker` to be installed and rejects the change before saving when it is missing. If the other runtime is installed, `config` prints a diagnostic note; that runtime remains non-selectable while the current provider is active.
+Change global settings with `opodmancode config provider auto|podman|docker` or `opodmancode config clipboard on|off`. Change environment defaults with `opodmancode config agent opencode`, `opodmancode config image debian:12-slim|alpine:3.20`, or `opodmancode config network default|host`. `provider` is the global active provider: `config provider docker` requires `docker` to be installed and rejects the change before saving when it is missing. If the other runtime is installed, `config` prints a diagnostic note; that runtime remains non-selectable while the current provider is active.
 
 Host clipboard forwarding is controlled by `opodmancode config clipboard on|off` (default `on`). Turning it off passes OSC 52 sequences through unchanged on the next launch; it never recreates environments or changes mounts.
 
