@@ -399,13 +399,12 @@ func TestWhoamiReturnsInspectError(t *testing.T) {
 	}
 }
 
-func TestConfigUpdatesDefaultsAndReportsInactiveRuntime(t *testing.T) {
+func TestConfigUpdatesDefaults(t *testing.T) {
 	deps := newCmdTestDeps(t)
 	out := mustExecute(t, deps, "", "config")
 	for _, want := range []string{
 		"provider: podman",
 		"image: debian:12-slim",
-		"note: docker is installed but not selectable while podman is the active provider",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("config output %q does not contain %q", out, want)
@@ -413,13 +412,8 @@ func TestConfigUpdatesDefaultsAndReportsInactiveRuntime(t *testing.T) {
 	}
 
 	out = mustExecute(t, deps, "", "config", "provider", "docker")
-	for _, want := range []string{
-		"provider: docker",
-		"note: podman is installed but not selectable while docker is the active provider",
-	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("switch output %q does not contain %q", out, want)
-		}
+	if !strings.Contains(out, "provider: docker") {
+		t.Fatalf("switch output %q does not contain provider: docker", out)
 	}
 	mustExecute(t, deps, "", "config", "network", "host")
 	cfg := storedGlobalConfig(t, deps)

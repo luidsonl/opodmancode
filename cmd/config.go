@@ -371,12 +371,6 @@ func printDefaults(cmd *cobra.Command, factories envFactories, cfg *config.Confi
 		return err
 	}
 
-	report := detectRuntime(factories, cmd.Context())
-	if diag := report.DiagnosticForInactive(runtime.Name(defaults.Provider)); diag != "" {
-		if _, err := fmt.Fprintln(cmd.ErrOrStderr(), p.paint(p.muted, "note: "+diag)); err != nil {
-			return err
-		}
-	}
 	if _, err := fmt.Fprintln(out, p.paint(p.muted, "Tip: run `opodmancode config edit` for an interactive menu.")); err != nil {
 		return err
 	}
