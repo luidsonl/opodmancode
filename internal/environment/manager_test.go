@@ -1,15 +1,19 @@
 package environment
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"opodmancode/internal/agent"
+	"opodmancode/internal/clipboard"
 	"opodmancode/internal/image"
 	"opodmancode/internal/registry"
 	"opodmancode/internal/sandbox"
@@ -97,8 +101,9 @@ func matchLabels(actual, expected map[string]string) error {
 }
 
 type fakeAgent struct {
-	versionOK bool
-	launches  []agent.LaunchOptions
+	versionOK    bool
+	launches     []agent.LaunchOptions
+	launchOutput string
 }
 
 func (*fakeAgent) Environment() []string { return []string{"HOME=/root"} }
@@ -116,6 +121,9 @@ func (f *fakeAgent) Configure(context.Context, sandbox.Sandbox, agent.Config) er
 }
 func (f *fakeAgent) Launch(_ context.Context, _ sandbox.Sandbox, options agent.LaunchOptions) error {
 	f.launches = append(f.launches, options)
+	if options.Stdout != nil && f.launchOutput != "" {
+		_, _ = io.WriteString(options.Stdout, f.launchOutput)
+	}
 	return nil
 }
 func (f *fakeAgent) Version(context.Context, sandbox.Sandbox) (string, error) {
@@ -231,6 +239,37 @@ func TestEnsureRunningReusesAndLaunchesAtMappedWorkDir(t *testing.T) {
 	if len(agentInstance.launches) != 2 || agentInstance.launches[0].WorkingDir != "/workspace/api" {
 		t.Fatalf("launches = %+v", agentInstance.launches)
 	}
+}
+
+func TestLaunchForwardsOSC52ToHostClipboard(t *testing.T) {
+	manager, _, agentInstance := testManager(t)
+	testCreate(t, manager, "curious_otter", t.TempDir())
+	recorder := &recordingClipboard{}
+	manager.Clipboard = clipboard.Filter{Writer: recorder}
+	agentInstance.launchOutput = "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte("from agent")) + "\x07"
+
+	var stdout bytes.Buffer
+	if err := manager.Launch(context.Background(), "curious_otter", agent.LaunchOptions{
+		WorkingDir: "/workspace",
+		Stdout:     &stdout,
+	}); err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	if len(recorder.values) != 1 || recorder.values[0] != "from agent" {
+		t.Fatalf("clipboard values = %q", recorder.values)
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("terminal output = %q, want the OSC 52 sequence removed", stdout.String())
+	}
+}
+
+type recordingClipboard struct {
+	values []string
+}
+
+func (r *recordingClipboard) Write(text string) error {
+	r.values = append(r.values, text)
+	return nil
 }
 
 func TestRemoveDeletesOnlyOwnedContainerAndConfig(t *testing.T) {

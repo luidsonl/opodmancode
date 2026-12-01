@@ -13,14 +13,14 @@ import (
 func addConfigCommands(root *cobra.Command, factories envFactories) {
 	configCmd := &cobra.Command{
 		Use:   "config",
-		Short: "Show or update global creation defaults",
+		Short: "Show or update global settings and creation defaults",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, _, err := loadGlobalConfig(factories, cmd.Context())
 			if err != nil {
 				return err
 			}
-			return printDefaults(cmd, factories, cfg.Defaults)
+			return printDefaults(cmd, factories, cfg)
 		},
 	}
 
@@ -29,6 +29,7 @@ func addConfigCommands(root *cobra.Command, factories envFactories) {
 		newDefaultCommand(factories, "agent", []string{"opencode"}, func(d *config.Defaults, value string) { d.Agent = value }),
 		newDefaultCommand(factories, "image", image.Supported(), func(d *config.Defaults, value string) { d.Image = value }),
 		newDefaultCommand(factories, "network", []string{"default", "host"}, func(d *config.Defaults, value string) { d.Network = value }),
+		newClipboardCommand(factories),
 	)
 
 	root.AddCommand(configCmd)
@@ -79,15 +80,41 @@ func newDefaultCommand(factories envFactories, name string, allowed []string, se
 			if err := saveGlobalConfig(factories, cfg); err != nil {
 				return err
 			}
-			return printDefaults(cmd, factories, cfg.Defaults)
+			return printDefaults(cmd, factories, cfg)
 		},
 	}
 }
 
-func printDefaults(cmd *cobra.Command, factories envFactories, defaults config.Defaults) error {
+func newClipboardCommand(factories envFactories) *cobra.Command {
+	allowed := []string{config.ClipboardOn, config.ClipboardOff}
+	return &cobra.Command{
+		Use:   "clipboard on|off",
+		Short: "Enable or disable host clipboard forwarding",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := validateChoice("clipboard setting", args[0], allowed); err != nil {
+				return err
+			}
+			cfg, _, err := loadGlobalConfig(factories, cmd.Context())
+			if err != nil {
+				return err
+			}
+			if err := cfg.SetClipboard(args[0]); err != nil {
+				return err
+			}
+			if err := saveGlobalConfig(factories, cfg); err != nil {
+				return err
+			}
+			return printDefaults(cmd, factories, cfg)
+		},
+	}
+}
+
+func printDefaults(cmd *cobra.Command, factories envFactories, cfg *config.Config) error {
+	defaults := cfg.Defaults
 	_, err := fmt.Fprintf(cmd.OutOrStdout(),
-		"provider: %s\nagent: %s\nimage: %s\nnetwork: %s\n",
-		defaults.Provider, defaults.Agent, defaults.Image, defaults.Network)
+		"provider: %s\nagent: %s\nimage: %s\nnetwork: %s\nclipboard: %s\n",
+		defaults.Provider, defaults.Agent, defaults.Image, defaults.Network, cfg.Clipboard)
 	if err != nil {
 		return err
 	}

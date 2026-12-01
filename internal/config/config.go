@@ -17,6 +17,12 @@ import (
 // migrated on load; other versions are rejected.
 const Version = 2
 
+// Clipboard settings control host clipboard forwarding (ADR-0012, ADR-0013).
+const (
+	ClipboardOn  = "on"
+	ClipboardOff = "off"
+)
+
 var (
 	// ErrNotInitialized means the global config file does not exist yet.
 	ErrNotInitialized = errors.New("global config not initialized")
@@ -35,11 +41,13 @@ type Defaults struct {
 	Network  string `json:"network"`
 }
 
-// Config is the global configuration file schema. DirectoryEnvironments is
-// keyed by canonical absolute host paths; values are environment names.
+// Config is the global configuration file schema. Clipboard is the host
+// clipboard preference ("on"/"off") and DirectoryEnvironments is keyed by
+// canonical absolute host paths with environment names as values.
 type Config struct {
 	Version               int               `json:"version"`
 	Defaults              Defaults          `json:"defaults"`
+	Clipboard             string            `json:"clipboard,omitempty"`
 	DirectoryEnvironments map[string]string `json:"directory_environments,omitempty"`
 
 	unknown map[string]json.RawMessage
@@ -56,6 +64,7 @@ func New() *Config {
 			Image:    image.Default(),
 			Network:  "default",
 		},
+		Clipboard:             ClipboardOn,
 		DirectoryEnvironments: make(map[string]string),
 	}
 }
@@ -171,6 +180,9 @@ func (c Config) Validate() error {
 	if err := ValidateNetwork(c.Defaults.Network); err != nil {
 		return fmt.Errorf("defaults.network: %w", err)
 	}
+	if err := ValidateClipboard(c.Clipboard); err != nil {
+		return fmt.Errorf("clipboard: %w", err)
+	}
 	for dir, name := range c.DirectoryEnvironments {
 		if err := ValidateDirectoryKey(dir); err != nil {
 			return fmt.Errorf("directory_environments key: %w", err)
@@ -188,6 +200,17 @@ func ValidateNetwork(mode string) error {
 		return fmt.Errorf("unsupported network mode %q; supported: default, host", mode)
 	}
 	return nil
+}
+
+// ValidateClipboard checks the host clipboard setting. An empty value means
+// the documented default ("on") so older configs remain valid.
+func ValidateClipboard(value string) error {
+	switch value {
+	case "", ClipboardOn, ClipboardOff:
+		return nil
+	default:
+		return fmt.Errorf("unsupported clipboard setting %q; supported: on, off", value)
+	}
 }
 
 // ValidateDirectoryKey checks a canonical absolute path used as a config key.
@@ -238,6 +261,23 @@ func (c *Config) SetDefaults(defaults Defaults) error {
 	}
 	c.Defaults = defaults
 	return nil
+}
+
+// SetClipboard updates the validated global clipboard setting.
+func (c *Config) SetClipboard(value string) error {
+	if err := ValidateClipboard(value); err != nil {
+		return err
+	}
+	if value == "" {
+		value = ClipboardOn
+	}
+	c.Clipboard = value
+	return nil
+}
+
+// ClipboardEnabled reports whether host clipboard forwarding is enabled.
+func (c Config) ClipboardEnabled() bool {
+	return c.Clipboard != ClipboardOff
 }
 
 // SetDirectoryEnvironment records the last-used/selected environment for a
@@ -329,10 +369,13 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 	if c.Defaults.Network == "" {
 		c.Defaults.Network = "default"
 	}
+	if c.Clipboard == "" {
+		c.Clipboard = ClipboardOn
+	}
 
 	c.unknown = make(map[string]json.RawMessage)
 	known := map[string]bool{
-		"version": true, "defaults": true, "directory_environments": true,
+		"version": true, "defaults": true, "clipboard": true, "directory_environments": true,
 	}
 	for key, value := range raw {
 		if !known[key] {

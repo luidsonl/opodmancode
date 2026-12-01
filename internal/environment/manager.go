@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 
 	"opodmancode/internal/agent"
 	"opodmancode/internal/app"
@@ -31,6 +32,12 @@ type CreateOptions struct {
 	Network   string
 }
 
+// ClipboardFilter forwards clipboard writes from an agent's terminal output to
+// the host. It is optional; core stays independent of the implementation.
+type ClipboardFilter interface {
+	Wrap(out io.Writer) io.Writer
+}
+
 // Manager coordinates environment config and provider lifecycle actions.
 // It depends only on core interfaces and registries.
 type Manager struct {
@@ -38,6 +45,7 @@ type Manager struct {
 	Agents         *registry.Registry[agent.Agent]
 	Providers      *registry.Registry[sandbox.SandboxProvider]
 	ActiveProvider string
+	Clipboard      ClipboardFilter
 }
 
 // Create validates a new environment, creates its persistent container, then
@@ -285,6 +293,13 @@ func (m *Manager) Launch(ctx context.Context, name string, options agent.LaunchO
 	a, err := m.Agents.Resolve(cfg.Agent.Type)
 	if err != nil {
 		return fmt.Errorf("resolve agent %s: %w", cfg.Agent.Type, err)
+	}
+	if m.Clipboard != nil && options.Stdout != nil {
+		wrapped := m.Clipboard.Wrap(options.Stdout)
+		options.Stdout = wrapped
+		if flusher, ok := wrapped.(interface{ Flush() error }); ok {
+			defer func() { _ = flusher.Flush() }()
+		}
 	}
 	if err := a.Launch(ctx, target, options); err != nil {
 		return fmt.Errorf("launch agent %s: %w", cfg.Agent.Type, err)

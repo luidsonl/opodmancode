@@ -185,3 +185,72 @@ func TestDefaultsAcceptDockerAsActiveProvider(t *testing.T) {
 		t.Fatalf("unsupported provider error = %v", err)
 	}
 }
+
+func TestClipboardSetting(t *testing.T) {
+	cfg := New()
+	if cfg.Clipboard != ClipboardOn || !cfg.ClipboardEnabled() {
+		t.Fatalf("default clipboard = %q, want on", cfg.Clipboard)
+	}
+	if err := cfg.SetClipboard(ClipboardOff); err != nil {
+		t.Fatalf("set clipboard off: %v", err)
+	}
+	if cfg.ClipboardEnabled() {
+		t.Fatal("clipboard still enabled after setting off")
+	}
+	if err := cfg.SetClipboard("maybe"); err == nil || !strings.Contains(err.Error(), "clipboard") {
+		t.Fatalf("invalid clipboard error = %v, want a clipboard validation error", err)
+	}
+	if cfg.Clipboard != ClipboardOff {
+		t.Fatalf("invalid value changed clipboard to %q", cfg.Clipboard)
+	}
+	if err := cfg.SetClipboard(""); err != nil || cfg.Clipboard != ClipboardOn {
+		t.Fatalf("empty set = %v, clipboard = %q; want on", err, cfg.Clipboard)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("validate with clipboard on: %v", err)
+	}
+	cfg.Clipboard = "invalid"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("invalid clipboard setting passed validation")
+	}
+}
+
+func TestClipboardDefaultsOnForOlderConfigs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	seed := `{"version":2,"defaults":{"provider":"podman","agent":"opencode","image":"debian:12-slim","network":"default"}}`
+	if err := os.WriteFile(path, []byte(seed), 0o600); err != nil {
+		t.Fatalf("write seed config: %v", err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	if cfg.Clipboard != ClipboardOn || !cfg.ClipboardEnabled() {
+		t.Fatalf("missing clipboard field = %q, want on", cfg.Clipboard)
+	}
+	if err := Save(path, cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read saved config: %v", err)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatalf("parse saved config: %v", err)
+	}
+	if got := strings.TrimSpace(string(raw["clipboard"])); got != `"on"` {
+		t.Fatalf("persisted clipboard = %s, want \"on\"", got)
+	}
+}
+
+func TestLoadRejectsInvalidClipboardSetting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	seed := `{"version":2,"clipboard":"sometimes","defaults":{"provider":"podman","agent":"opencode","image":"debian:12-slim","network":"default"}}`
+	if err := os.WriteFile(path, []byte(seed), 0o600); err != nil {
+		t.Fatalf("write seed config: %v", err)
+	}
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "clipboard") {
+		t.Fatalf("load invalid clipboard error = %v, want clipboard validation error", err)
+	}
+}

@@ -10,6 +10,7 @@ import (
 
 	"opodmancode/internal/agent"
 	"opodmancode/internal/agent/opencode"
+	"opodmancode/internal/clipboard"
 	"opodmancode/internal/config"
 	"opodmancode/internal/environment"
 	"opodmancode/internal/registry"
@@ -33,30 +34,38 @@ func newEnvFactories() envFactories {
 		providers:    newProviderRegistry,
 	}
 	factories.manager = func() (*environment.Manager, error) {
-		agents, err := newAgentRegistry()
-		if err != nil {
-			return nil, err
-		}
-		providers, err := newProviderRegistry()
-		if err != nil {
-			return nil, err
-		}
-		dir, err := config.DefaultDir()
-		if err != nil {
-			return nil, err
-		}
-		global, _, err := loadGlobalConfig(factories, context.Background())
-		if err != nil {
-			return nil, err
-		}
-		return &environment.Manager{
-			Store:          environment.Store{Dir: filepath.Join(dir, "environments")},
-			Agents:         agents,
-			Providers:      providers,
-			ActiveProvider: global.Defaults.Provider,
-		}, nil
+		return buildManager(factories)
 	}
 	return factories
+}
+
+func buildManager(factories envFactories) (*environment.Manager, error) {
+	agents, err := newAgentRegistry()
+	if err != nil {
+		return nil, err
+	}
+	providers, err := newProviderRegistry()
+	if err != nil {
+		return nil, err
+	}
+	dir, err := config.DefaultDir()
+	if err != nil {
+		return nil, err
+	}
+	global, _, err := loadGlobalConfig(factories, context.Background())
+	if err != nil {
+		return nil, err
+	}
+	manager := &environment.Manager{
+		Store:          environment.Store{Dir: filepath.Join(dir, "environments")},
+		Agents:         agents,
+		Providers:      providers,
+		ActiveProvider: global.Defaults.Provider,
+	}
+	if global.ClipboardEnabled() {
+		manager.Clipboard = clipboard.New()
+	}
+	return manager, nil
 }
 
 func newAgentRegistry() (*registry.Registry[agent.Agent], error) {
