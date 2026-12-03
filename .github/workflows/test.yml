@@ -72,7 +72,7 @@ jobs:
           ./opodmancode version
           cfg="$(./opodmancode config)"
           echo "$cfg"
-          echo "$cfg" | grep '^provider: docker$'
+          echo "$cfg" | grep -E '^  • provider: docker$'
           project="$(mktemp -d /tmp/opodmancode-docker-only-XXXXXX)"
           ./opodmancode env create "$project" --name docker_auto --agent opencode --image debian:12-slim --network default
           ./opodmancode env ls "$project" | tee /tmp/env-ls.txt
@@ -113,7 +113,7 @@ jobs:
           ./opodmancode version
           cfg="$(./opodmancode config)"
           echo "$cfg"
-          echo "$cfg" | grep '^provider: podman$'
+          echo "$cfg" | grep -E '^  • provider: podman$'
           project="$(mktemp -d /tmp/opodmancode-podman-only-XXXXXX)"
           ./opodmancode env create "$project" --name podman_auto --agent opencode --image debian:12-slim --network default
           ./opodmancode env ls "$project" | tee /tmp/env-ls.txt
