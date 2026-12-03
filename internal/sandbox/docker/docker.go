@@ -15,7 +15,7 @@ import (
 	"opodmancode/internal/sandbox"
 )
 
-const inspectFormat = "{{.Id}}\t{{.Name}}\t{{.State.Status}}\t{{json .Config.Labels}}"
+const inspectFormat = "{{json .}}"
 
 // CommandRunner is the narrow CLI surface used by the adapter.
 type CommandRunner interface {
@@ -221,6 +221,17 @@ func execArgs(id string, command []string, workingDir string, env []string, tty 
 	return append(args, command...)
 }
 
+type inspectOutput struct {
+	ID    string `json:"Id"`
+	Name  string `json:"Name"`
+	State struct {
+		Status string `json:"Status"`
+	} `json:"State"`
+	Config struct {
+		Labels map[string]string `json:"Labels"`
+	} `json:"Config"`
+}
+
 func (a Adapter) inspect(ctx context.Context, id string) (sandbox.Info, error) {
 	out, err := a.runner.Output(ctx, "container", "inspect", "--format", inspectFormat, id)
 	if err != nil {
@@ -230,22 +241,27 @@ func (a Adapter) inspect(ctx context.Context, id string) (sandbox.Info, error) {
 		return sandbox.Info{}, fmt.Errorf("inspect sandbox %s: %w", id, err)
 	}
 
-	fields := strings.Split(strings.TrimSpace(string(out)), "\t")
-	if len(fields) != 4 {
+	payload := strings.TrimSpace(string(out))
+	var record inspectOutput
+	if err := json.Unmarshal([]byte(payload), &record); err != nil {
+		var records []inspectOutput
+		if errList := json.Unmarshal([]byte(payload), &records); errList != nil || len(records) == 0 {
+			return sandbox.Info{}, fmt.Errorf("inspect sandbox %s: unexpected format %q", id, out)
+		}
+		record = records[0]
+	}
+	if record.ID == "" || record.Name == "" || record.State.Status == "" {
 		return sandbox.Info{}, fmt.Errorf("inspect sandbox %s: unexpected format %q", id, out)
 	}
-	var labels map[string]string
-	if err := json.Unmarshal([]byte(fields[3]), &labels); err != nil {
-		return sandbox.Info{}, fmt.Errorf("parse sandbox labels for %s: %w", id, err)
-	}
+	labels := record.Config.Labels
 	if err := requireOwnershipLabels(labels); err != nil {
 		return sandbox.Info{}, fmt.Errorf("%w: %s is not managed by opodmancode", sandbox.ErrNotFound, id)
 	}
 
 	return sandbox.Info{
-		ID:     fields[0],
-		Name:   strings.TrimPrefix(fields[1], "/"),
-		Status: mapStatus(fields[2]),
+		ID:     record.ID,
+		Name:   strings.TrimPrefix(record.Name, "/"),
+		Status: mapStatus(record.State.Status),
 		Labels: labels,
 	}, nil
 }

@@ -16,6 +16,7 @@ type fakeRunner struct {
 	calls      [][]string
 	labels     map[string]string
 	inspectErr error
+	inspectOut []byte
 }
 
 func (f *fakeRunner) Run(_ context.Context, _ CommandOptions, args ...string) error {
@@ -29,11 +30,20 @@ func (f *fakeRunner) Output(_ context.Context, args ...string) ([]byte, error) {
 		if f.inspectErr != nil {
 			return nil, f.inspectErr
 		}
-		encoded, err := json.Marshal(f.labels)
+		if len(f.inspectOut) > 0 {
+			return f.inspectOut, nil
+		}
+		payload := map[string]any{
+			"Id":     "container-id",
+			"Name":   "/managed-container",
+			"State":  map[string]any{"Status": "running"},
+			"Config": map[string]any{"Labels": f.labels},
+		}
+		encoded, err := json.Marshal(payload)
 		if err != nil {
 			return nil, err
 		}
-		return []byte(fmt.Sprintf("container-id\tmanaged-container\trunning\t%s\n", encoded)), nil
+		return encoded, nil
 	}
 	return []byte("container-id\n"), nil
 }
@@ -183,5 +193,27 @@ func TestAdapterDeclaresOnlySupportedCombinations(t *testing.T) {
 		if !capabilities.SupportsImage(name) {
 			t.Fatalf("missing image support: %s", name)
 		}
+	}
+}
+
+func TestInspectAcceptsListFormat(t *testing.T) {
+	labels := ownedLabels()
+	payload, err := json.Marshal([]map[string]any{{
+		"Id":     "container-id",
+		"Name":   "/managed-container",
+		"State":  map[string]any{"Status": "running"},
+		"Config": map[string]any{"Labels": labels},
+	}})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	runner := &fakeRunner{inspectOut: payload}
+	adapter := Adapter{runner: runner}
+	sb, err := adapter.Attach(context.Background(), "container-id", ownedLabels())
+	if err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	if sb.ID() != "container-id" {
+		t.Fatalf("id=%q", sb.ID())
 	}
 }

@@ -40,11 +40,17 @@ func (f *fakeRunner) Output(_ context.Context, args ...string) ([]byte, error) {
 		if len(f.inspectOut) > 0 {
 			return f.inspectOut, nil
 		}
-		encoded, err := json.Marshal(f.labels)
+		payload := map[string]any{
+			"Id":     "container-id",
+			"Name":   "/managed-container",
+			"State":  map[string]any{"Status": "running"},
+			"Config": map[string]any{"Labels": f.labels},
+		}
+		encoded, err := json.Marshal(payload)
 		if err != nil {
 			return nil, err
 		}
-		return []byte(fmt.Sprintf("container-id\tmanaged-container\trunning\t%s\n", encoded)), nil
+		return encoded, nil
 	}
 	return []byte("container-id\n"), nil
 }
@@ -313,5 +319,27 @@ func TestOwnershipVerificationRequiresCompleteLabelSet(t *testing.T) {
 	_, err := adapter.Attach(context.Background(), "cid", ownedLabels())
 	if !errors.Is(err, sandbox.ErrOwnershipMismatch) {
 		t.Fatalf("attach error = %v, want ErrOwnershipMismatch", err)
+	}
+}
+
+func TestInspectAcceptsListFormat(t *testing.T) {
+	labels := ownedLabels()
+	payload, err := json.Marshal([]map[string]any{{
+		"Id":     "container-id",
+		"Name":   "/managed-container",
+		"State":  map[string]any{"Status": "running"},
+		"Config": map[string]any{"Labels": labels},
+	}})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	runner := &fakeRunner{inspectOut: payload}
+	adapter := Adapter{runner: runner}
+	sb, err := adapter.Attach(context.Background(), "container-id", ownedLabels())
+	if err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	if sb.ID() != "container-id" {
+		t.Fatalf("id=%q", sb.ID())
 	}
 }
