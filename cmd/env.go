@@ -204,32 +204,52 @@ func addEnvCommands(root *cobra.Command, factories envFactories) {
 
 	var force bool
 	removeCmd := &cobra.Command{
-		Use:     "rm NAME",
+		Use:     "rm NAME...",
 		Aliases: []string{"remove"},
-		Short:   "Remove an environment's managed container and config only",
-		Args:    cobra.ExactArgs(1),
+		Short:   "Remove one or more environments' managed containers and configs only",
+		Args:    cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := confirmRemoval(cmd, args[0], force); err != nil {
+			if err := confirmRemoval(cmd, args, force); err != nil {
 				return err
 			}
 			manager, err := factories.manager()
 			if err != nil {
 				return err
 			}
-			if err := manager.Remove(cmd.Context(), args[0]); err != nil {
-				return err
-			}
 			global, exists, err := loadGlobalConfig(factories, cmd.Context())
 			if err != nil {
 				return err
 			}
-			if exists && global.ClearEnvironmentReferences(args[0]) > 0 {
+			var errs []error
+			removed := 0
+			for _, name := range args {
+				if err := manager.Remove(cmd.Context(), name); err != nil {
+					if len(args) == 1 {
+						return err
+					}
+					errs = append(errs, fmt.Errorf("%s: %w", name, err))
+					continue
+				}
+				if exists {
+					global.ClearEnvironmentReferences(name)
+				}
+				removed++
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "removed %s (host files untouched)\n", name); err != nil {
+					return err
+				}
+			}
+			if exists && removed > 0 {
 				if err := saveGlobalConfig(factories, global); err != nil {
 					return err
 				}
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "removed %s (host files untouched)\n", args[0])
-			return err
+			if len(errs) == 1 {
+				return fmt.Errorf("remove environment: %w", errs[0])
+			}
+			if len(errs) > 1 {
+				return fmt.Errorf("remove environments: %w", errors.Join(errs...))
+			}
+			return nil
 		},
 	}
 	removeCmd.Flags().BoolVar(&force, "force", false, "skip the interactive 'yes' confirmation")
@@ -240,11 +260,15 @@ func addEnvCommands(root *cobra.Command, factories envFactories) {
 
 // confirmRemoval asks the user to type 'yes' before discarding container-local
 // state. --force is the non-interactive escape hatch for scripts.
-func confirmRemoval(cmd *cobra.Command, name string, force bool) error {
+func confirmRemoval(cmd *cobra.Command, names []string, force bool) error {
 	if force {
 		return nil
 	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Remove %s and its container-local state? Type 'yes' to confirm: ", name); err != nil {
+	prompt := fmt.Sprintf("Remove %s and its container-local state? Type 'yes' to confirm: ", names[0])
+	if len(names) > 1 {
+		prompt = fmt.Sprintf("Remove %d environments and their container-local state (%s)? Type 'yes' to confirm: ", len(names), strings.Join(names, ", "))
+	}
+	if _, err := fmt.Fprint(cmd.OutOrStdout(), prompt); err != nil {
 		return err
 	}
 	answer, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
@@ -252,7 +276,10 @@ func confirmRemoval(cmd *cobra.Command, name string, force bool) error {
 		return fmt.Errorf("read removal confirmation: %w", err)
 	}
 	if strings.TrimSpace(answer) != "yes" {
-		return fmt.Errorf("removal of %s was not confirmed; rerun with --force for non-interactive use", name)
+		if len(names) == 1 {
+			return fmt.Errorf("removal of %s was not confirmed; rerun with --force for non-interactive use", names[0])
+		}
+		return fmt.Errorf("removal of %d environments was not confirmed; rerun with --force for non-interactive use", len(names))
 	}
 	return nil
 }

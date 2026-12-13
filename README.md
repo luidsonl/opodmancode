@@ -112,8 +112,8 @@ opodmancode env list [PATH]                  # alias of env ls
 opodmancode env use NAME [PATH]              # change the environment used for a directory
 opodmancode env inspect NAME
 opodmancode env start NAME | stop NAME | restart NAME
-opodmancode env rm NAME                      # prompt: type 'yes' to confirm removal
-opodmancode env rm NAME --force              # non-interactive confirmation
+opodmancode env rm NAME...                   # prompt: type 'yes' to confirm removal
+opodmancode env rm NAME... --force           # non-interactive confirmation
 opodmancode env remove NAME                  # alias of env rm
 
 opodmancode whoami [PATH]                    # name, id, root, workdir, selection source, status

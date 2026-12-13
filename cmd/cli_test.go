@@ -871,3 +871,39 @@ func TestConfigProviderAutoPersistsConcreteProvider(t *testing.T) {
 		t.Fatalf("persisted provider = %q, want docker", got)
 	}
 }
+
+func TestEnvRemoveMultipleNames(t *testing.T) {
+	deps := newCmdTestDeps(t)
+	project := makeProject(t, "repo")
+	mustExecute(t, deps, "", "env", "create", project, "--name", "curious_otter")
+	mustExecute(t, deps, "", "env", "create", project, "--name", "brave_panda")
+	mustExecute(t, deps, "", "env", "create", project, "--name", "calm_fox")
+
+	out, err := executeRootCommand(deps, "no\n", "env", "rm", "curious_otter", "brave_panda")
+	if err == nil || !strings.Contains(err.Error(), "was not confirmed") {
+		t.Fatalf("declined multi-removal error = %v", err)
+	}
+	if !strings.Contains(out, "2 environments") || !strings.Contains(out, "curious_otter, brave_panda") {
+		t.Fatalf("multi-removal prompt = %q", out)
+	}
+	if len(deps.provider.sandboxes) != 3 {
+		t.Fatalf("declined multi-removal touched sandboxes: %d left", len(deps.provider.sandboxes))
+	}
+
+	out = mustExecute(t, deps, "yes\n", "env", "rm", "curious_otter", "brave_panda")
+	if !strings.Contains(out, "removed curious_otter") || !strings.Contains(out, "removed brave_panda") {
+		t.Fatalf("multi-removal output = %q", out)
+	}
+	if len(deps.provider.sandboxes) != 1 {
+		t.Fatalf("multi-removal left %d managed containers, want 1", len(deps.provider.sandboxes))
+	}
+	if _, err := deps.manager.Get("curious_otter"); err == nil {
+		t.Fatal("curious_otter config remained after multi-removal")
+	}
+	if _, err := deps.manager.Get("brave_panda"); err == nil {
+		t.Fatal("brave_panda config remained after multi-removal")
+	}
+	if _, err := deps.manager.Get("calm_fox"); err != nil {
+		t.Fatalf("calm_fox should remain: %v", err)
+	}
+}
