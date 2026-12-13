@@ -409,7 +409,7 @@ Governs: Interaction viewpoint. Addresses: DC-05.
 | Select environment | `env use NAME [PATH]` | Missing env or env that does not cover PATH → clear error; on success print the new selection; no sandbox state change. |
 | List environments | `env ls/list [PATH]` | Show only active-provider envs; with a path, show only covering ones; without one, show all active-provider envs; `--env` marks that override as `current` when it is active-provider. Ambiguous lists have no `current` row and print guidance; a stale pointer is shown after the candidate list and returned as an error. |
 | Report current env | `whoami [PATH]` | No covering env → clear error; otherwise print name, id, scope, mapped workdir, selection source, and status. |
-| Remove environment | `env rm/remove NAME` | Prompt asks for typed `yes`; declining leaves everything untouched. Confirmation (or `--force`) removes only the owned container and config; clear every global pointer that referenced NAME. |
+| Remove environment | `env rm/remove NAME...` | Prompt asks for typed `yes`; declining leaves everything untouched. Confirmation (or `--force`) removes only each named owned container and config; clear every global pointer that referenced each removed NAME. |
 | Switch active provider | `config provider auto|podman|docker` | `auto` resolves Podman if available else Docker and persists the concrete provider; explicit podman/docker require that runtime. The change is rejected before saving when no usable runtime is available. The other runtime is reported as diagnostic only. Inactive-provider envs stay stored but blocked. |
 | Copy from agent | agent emits OSC 52 on launch output | No host clipboard tool → sequence passes through unchanged; host write failure → sequence passes through; forwarding disabled → sequence passes through; launch never fails because of clipboard forwarding. |
 | Configure clipboard | `config clipboard on` or `config clipboard off` | Unsupported value → actionable error before saving; valid change persists without recreating environments or changing mounts. |
@@ -457,7 +457,7 @@ Governs: State dynamics viewpoint. Addresses: DC-05.
 | Stopped → Running | `env start`, launch, shell, or exec | Start existing container; no recreation. |
 | Running → Running | Launch/exec/shell | Reuse; ensure agent ready. |
 | Running → Stopped | `env stop` | Stop container; writable layer preserved. |
-| Any → Absent | `env rm NAME` + typed `yes` (or `--force`) | Remove only owned container and env config; clear pointer if needed. |
+| Any → Absent | `env rm NAME...` + typed `yes` (or `--force`) | Remove only each named owned container and env config; clear pointers as needed. |
 
 Directory selection is a separate state machine per canonical path and active provider: `None → Inherited` picks the deepest covering active-provider environment; `None → Selected` requires creating or explicitly choosing an environment; `Inherited → Selected` via `env use NAME [PATH]` or a successful launch updates only config; removing the selected env clears every pointer that referenced it. `--env` overrides selection for one command and never mutates the stored pointer. Legacy state-volume environments and inactive-provider environments are ignored for selection and never auto-selected.
 
@@ -633,7 +633,7 @@ Docker integration tests — separate and gated behind the Docker integration bu
 
 - [x] `opodmancode` prints help; `opodmancode PATH` opens the agent, creating an environment on first use. (U-10, U-13, I-01)
 - [x] Directory-scoped environments with covering-directory selection, last-used per-directory defaults, `--env` override, `whoami`, animal names, and a visible `current` indicator in `env ls/list`. (U-02, U-03, U-13, U-15, U-16, U-17, I-13)
-- [x] `env use NAME [PATH]` changes the directory selection and `env rm/remove NAME` asks for typed `yes` (or `--force`) before removing only the owned container/config and clearing pointers. (U-10, U-17, I-14)
+- [x] `env use NAME [PATH]` changes the directory selection and `env rm/remove NAME...` asks for typed `yes` (or `--force`) before removing only the named owned containers/configs and clearing pointers. (U-10, U-17, I-14)
 - [x] One reused managed container per environment; shell and exec work in `/workspace`. (I-03, I-04, I-05, I-11)
 - [x] OpenCode installed/configured inside the sandbox and preserved across stop/start. (I-06, I-10)
 - [x] No state volume; container-local data is discarded only by `env rm`. (U-13, I-12, I-14)

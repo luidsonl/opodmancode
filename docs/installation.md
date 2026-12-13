@@ -161,7 +161,7 @@ OpenCode authentication is performed inside the sandbox. There is no `opodmancod
 | `~/.config/opodmancode/environments/<name>.json` | Canonical environment record: name, id, directory, `/workspace` mount, agent/provider/image/network (v3) |
 | Container writable layer | OpenCode binary, config, credentials, caches, and user tools |
 
-There is no named state volume and no `/state`. Stop/start preserves the writable layer; `env rm NAME` (or `env remove NAME`) asks for typed `yes` and then removes only the owned container and its config file, clearing all pointers to it. Host project files are never created, modified, or deleted by Opodman Code.
+There is no named state volume and no `/state`. Stop/start preserves the writable layer; `env rm NAME...` (or `env remove NAME...`) asks for typed `yes` and then removes only the named owned containers and their config files, clearing all pointers to them. Host project files are never created, modified, or deleted by Opodman Code.
 
 Legacy state-volume environment configs are skipped rather than migrated; create a new environment for the directory. Switching providers does not migrate, delete, or start environments of the inactive provider.
 
@@ -195,7 +195,7 @@ go test -tags='integration docker' ./...   # Docker suite
 
 Override the image for either suite with `OPODMANCODE_TEST_IMAGE=alpine:3.20`. The suites cover container reuse, stop/start persistence, `/workspace` mounts, default/host networking, ownership, unrelated-container safety, and container-only removal for their respective adapters.
 
-A quick manual smoke test is the sequence in section 3, followed by `whoami`, `shell`, `exec`, `config provider` switching, and `env rm NAME` with typed `yes`.
+A quick manual smoke test is the sequence in section 3, followed by `whoami`, `shell`, `exec`, `config provider` switching, and `env rm NAME...` with typed `yes`.
 
 ## 9. Troubleshooting
 
@@ -209,7 +209,7 @@ A quick manual smoke test is the sequence in section 3, followed by `whoami`, `s
 - **`which environment is in use here?`** — run `opodmancode whoami PATH` for the full report or `env ls PATH` for the candidate list with the `current` indicator. `opodmancode --env NAME env ls PATH` marks NAME for that command only.
 - **`stale directory environment pointer`** — the stored default was removed or no longer covers the directory; `env ls PATH` prints the candidates and then returns the error. Pick one with `env use NAME PATH`.
 - **`managed sandbox ownership mismatch`** — a labelled container belongs to a different environment. Opodman Code will not start, stop, or remove it; inspect the environment config and container labels before changing anything.
-- **`remove an environment`** — run `env rm NAME` (or `env remove NAME`) and type `yes` at the prompt; nothing is removed if you decline. Use `--force` only in non-interactive scripts.
+- **`remove environments`** — run `env rm NAME...` (or `env remove NAME...`) and type `yes` at the prompt; nothing is removed if you decline. Use `--force` only in non-interactive scripts.
 - **OpenCode install fails** — check container network access and rerun launch; the installer runs inside the sandbox.
 - **Copy from inside the sandbox does not reach the host clipboard** — install a supported host tool: `wl-copy` (Wayland), `xclip`/`xsel` (X11), `clip.exe` (WSL/Windows), or `pbcopy` (macOS). Opodman Code forwards OSC 52 from the launch output only; it does not read the clipboard or install helpers in the container. See [ADR-0012](adr/0012-host-osc52-clipboard.md). To leave OSC 52 handling entirely to your terminal, run `opodmancode config clipboard off`; re-enable with `config clipboard on`.
 - **Permission denied on the mount** — both adapters use private SELinux relabelling (`:Z`); check that the provider/SELinux setup is healthy on your host.
@@ -220,8 +220,8 @@ Remove each environment first. This deletes its managed container and config and
 
 ```sh
 opodmancode env ls
-opodmancode env rm NAME                # or: env remove NAME; type 'yes'
-opodmancode env rm NAME --force        # non-interactive scripts only
+opodmancode env rm NAME...             # or: env remove NAME...; type 'yes'
+opodmancode env rm NAME... --force     # non-interactive scripts only
 ```
 
 Switch the active provider with `config provider NAME` to list and remove environments of the other provider. Then remove the binary and, if you no longer want any settings:
