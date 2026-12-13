@@ -42,7 +42,7 @@ Opodman Code is a CLI that opens an AI coding agent inside a persistent, isolate
 
 ### 1.2 Scope
 
-v1 supports **OpenCode** with **Podman or Docker** as the sandbox provider. Global config selects one active provider (ADR-0010, ADR-0011); `auto` resolves Podman if available else Docker and persists the concrete provider. Environments of the inactive provider remain stored but are not selectable or operable until the user switches back.
+v1 supports **OpenCode and Claude Code** with **Podman or Docker** as the sandbox provider. Global config selects one active provider (ADR-0010, ADR-0011); `auto` resolves Podman if available else Docker and persists the concrete provider. Environments of the inactive provider remain stored but are not selectable or operable until the user switches back.
 
 Clipboard copy from a launched agent reaches the host clipboard through a host-side OSC 52 filter when the host has a supported clipboard tool and the global setting is `on` (ADR-0012, ADR-0013). `config clipboard off` disables forwarding and passes launch output through unchanged. This is one-way forwarding from the sandbox to the host; clipboard reads and sandbox clipboard shims are out of scope.
 

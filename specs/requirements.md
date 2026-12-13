@@ -9,7 +9,7 @@ Requirements use EARS form: `WHEN <event/condition> THE SYSTEM SHALL <behavior>`
 
 ## Scope
 
-A Go CLI that opens AI coding agents in persistent, isolated development environments. v1 supports OpenCode as the agent and Podman or Docker as the sandbox provider. The global config selects one active provider; environments of the inactive provider remain stored but are not selectable. A canonical host directory is a **volume scope**: it may have several environments, each with its own persistent container. `opodmancode PATH` reopens the last-used active-provider environment for that directory or creates one on first use.
+A Go CLI that opens AI coding agents in persistent, isolated development environments. v1 supports OpenCode and Claude Code as agents and Podman or Docker as the sandbox provider. The global config selects one active provider; environments of the inactive provider remain stored but are not selectable. A canonical host directory is a **volume scope**: it may have several environments, each with its own persistent container. `opodmancode PATH` reopens the last-used active-provider environment for that directory or creates one on first use.
 
 **Out of scope:** other agents/providers; disposable containers; host credential sharing; state volumes and container recreation; network policy, `ports`, or outbound enforcement; writing to or deleting files in the host project directory; reading the host clipboard, clipboard shims/daemons in the sandbox, or clipboard mounts (ADR-0012).
 
@@ -102,11 +102,11 @@ Verified by U-04; the contract has no network-rule field (ADR-0005).
 
 Verified by U-12, U-16, U-19, I-01…I-06, I-11, I-12, I-14 and provider-gated Docker integration.
 
-### R-09 — Agent contract and OpenCode
+### R-09 — Agent contract and supported agents
 
 - WHEN an agent is installed, THE SYSTEM SHALL install, configure, version-check, and launch it inside the sandbox, never on the host.
-- WHEN OpenCode is launched, THE SYSTEM SHALL use the mounted working directory and forward arguments and terminal I/O.
-- WHEN authentication is needed, THE SYSTEM SHALL use OpenCode's own login inside the sandbox, reached through the agent, `shell`, or `exec`, and SHALL NOT copy host credentials automatically.
+- WHEN a supported agent is launched, THE SYSTEM SHALL use the mounted working directory and forward arguments and terminal I/O.
+- WHEN authentication is needed, THE SYSTEM SHALL use the agent's own login inside the sandbox, reached through the agent, `shell`, or `exec`, and SHALL NOT copy host credentials automatically.
 - THE SYSTEM SHALL NOT register an `auth` command.
 
 Verified by U-10 and I-06; ADR-0009 supersedes ADR-0003's CLI mechanism while retaining its in-sandbox principle.

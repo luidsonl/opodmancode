@@ -46,6 +46,7 @@ Requirements / design elements / tests affected.
 | [ADR-0011](0011-auto-provider-selection.md) | Auto provider selection resolves and persists a concrete provider | Q-09 | Accepted |
 | [ADR-0012](0012-host-osc52-clipboard.md) | Host-side OSC 52 clipboard forwarding | Q-10 | Accepted |
 | [ADR-0013](0013-configurable-clipboard.md) | Configurable host clipboard forwarding | Q-11 | Accepted |
+| [ADR-0014](0014-claude-code-agent.md) | Claude Code agent support | Scope extension | Accepted |
 
 Notes:
 

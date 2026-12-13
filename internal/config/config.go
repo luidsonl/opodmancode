@@ -186,7 +186,9 @@ func (c Config) Validate() error {
 	if err := validateName("defaults.agent", c.Defaults.Agent); err != nil {
 		return err
 	}
-	if c.Defaults.Agent != "opencode" {
+	switch c.Defaults.Agent {
+	case "opencode", "claude-code":
+	default:
 		return fmt.Errorf("unsupported default agent %q", c.Defaults.Agent)
 	}
 	if err := image.Validate(c.Defaults.Image); err != nil {

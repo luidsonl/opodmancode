@@ -186,8 +186,14 @@ func TestAdapterDeclaresOnlySupportedCombinations(t *testing.T) {
 		t.Fatalf("name = %q, want podman", adapter.Name())
 	}
 	capabilities := adapter.Capabilities()
-	if len(capabilities.Agents) != 1 || capabilities.Agents[0] != "opencode" {
-		t.Fatalf("agents = %v, want opencode only", capabilities.Agents)
+	wantAgents := []string{"opencode", "claude-code"}
+	if len(capabilities.Agents) != len(wantAgents) {
+		t.Fatalf("agents = %v, want %v", capabilities.Agents, wantAgents)
+	}
+	for i, want := range wantAgents {
+		if capabilities.Agents[i] != want {
+			t.Fatalf("agents[%d] = %q, want %q", i, capabilities.Agents[i], want)
+		}
 	}
 	for _, name := range image.Supported() {
 		if !capabilities.SupportsImage(name) {

@@ -37,7 +37,7 @@ func (Adapter) Name() string { return "podman" }
 
 func (Adapter) Capabilities() sandbox.Capabilities {
 	return sandbox.Capabilities{
-		Agents: []string{"opencode"},
+		Agents: []string{"opencode", "claude-code"},
 		Images: image.Supported(),
 	}
 }

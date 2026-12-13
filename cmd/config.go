@@ -32,7 +32,7 @@ func addConfigCommands(root *cobra.Command, factories envFactories) {
 	configCmd.AddCommand(
 		newConfigEditCommand(factories),
 		newDefaultCommand(factories, "provider", "global", []string{"auto", "podman", "docker"}, func(d *config.Defaults, value string) { d.Provider = value }),
-		newDefaultCommand(factories, "agent", "environment default", []string{"opencode"}, func(d *config.Defaults, value string) { d.Agent = value }),
+		newDefaultCommand(factories, "agent", "environment default", []string{"opencode", "claude-code"}, func(d *config.Defaults, value string) { d.Agent = value }),
 		newDefaultCommand(factories, "image", "environment default", image.Supported(), func(d *config.Defaults, value string) { d.Image = value }),
 		newDefaultCommand(factories, "network", "environment default", []string{"default", "host"}, func(d *config.Defaults, value string) { d.Network = value }),
 		newClipboardCommand(factories),
@@ -204,7 +204,7 @@ func runConfigEditor(cmd *cobra.Command, factories envFactories) error {
 		{key: "provider", scope: "global", options: []string{"auto", "podman", "docker"}},
 		{key: "clipboard", scope: "global", options: []string{config.ClipboardOn, config.ClipboardOff}},
 		{key: "stop-on-exit", scope: "global", options: []string{"on", "off"}},
-		{key: "agent", scope: "environment default", options: []string{"opencode"}},
+		{key: "agent", scope: "environment default", options: []string{"opencode", "claude-code"}},
 		{key: "image", scope: "environment default", options: image.Supported()},
 		{key: "network", scope: "environment default", options: []string{"default", "host"}},
 		{key: "git.user.name", scope: "environment default", options: nil, freeform: true},

@@ -830,7 +830,7 @@ func TestCreationPromptsAgentImageAndNetworkOnly(t *testing.T) {
 	if resolved.Image != image.Alpine || resolved.Network != "host" || resolved.Agent != "opencode" {
 		t.Fatalf("resolved = %+v", resolved)
 	}
-	for _, want := range []string{"Agent (opencode)", "Image (", "Network (default, host)"} {
+	for _, want := range []string{"Agent (opencode, claude-code)", "Image (", "Network (default, host)"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("prompt output %q does not contain %q", out.String(), want)
 		}

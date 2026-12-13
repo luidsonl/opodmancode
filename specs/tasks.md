@@ -121,3 +121,7 @@ All active (non-superseded) tasks `[x]`, all U/I checks passing, all questions Q
 ## Phase 18 — Stop on exit
 
 - [x] T-53 Add global `stop_on_exit` config for launch, shell, and exec. Refs R-05, R-10, R-14, R-17, R-22. Depends on T-38. **Done:** Global config stores `stop_on_exit` (`on`/`off`, default `off`) with validation/unknown-field preservation; `config stop-on-exit on|off` and config display/edit expose it; when enabled, launch/shell/exec stop the owned environment sandbox after exit (using a non-cancelled context) and report stop failures without masking the original command error; `TestShellStopOnExitStopsSandbox` and `TestExecStopOnExitStopsSandbox` pass.
+
+## Phase 19 — Claude Code agent
+
+- [x] T-54 Add Claude Code agent support alongside OpenCode. Refs R-01, R-04, R-05, R-09, R-16, R-19, R-24. Depends on T-04, T-12. **Done:** ADR-0014 records the scope/compatibility decision; config/CLI accept `claude-code` as an agent; `internal/agent/claudecode` implements the Agent/EnvProvider contract (in-sandbox npm install, version check, launch, git config) for supported images/providers; registries wire OpenCode and Claude Code; unit tests pass without Podman/Docker. **Assumption:** Claude Code is installed via `npm install -g @anthropic-ai/claude-code` and launched as `claude` (documented in ADR-0014); real-provider integration verification remains gated.

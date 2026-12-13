@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"opodmancode/internal/agent"
+	"opodmancode/internal/agent/claudecode"
 	"opodmancode/internal/agent/opencode"
 	"opodmancode/internal/clipboard"
 	"opodmancode/internal/config"
@@ -75,6 +76,9 @@ func buildManager(factories envFactories) (*environment.Manager, error) {
 func newAgentRegistry() (*registry.Registry[agent.Agent], error) {
 	agents := registry.New[agent.Agent]()
 	if err := agents.Register("opencode", opencode.New()); err != nil {
+		return nil, fmt.Errorf("register agent: %w", err)
+	}
+	if err := agents.Register("claude-code", claudecode.New()); err != nil {
 		return nil, fmt.Errorf("register agent: %w", err)
 	}
 	return agents, nil

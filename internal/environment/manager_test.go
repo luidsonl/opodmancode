@@ -54,7 +54,7 @@ type fakeProvider struct {
 
 func (p *fakeProvider) Name() string { return "podman" }
 func (p *fakeProvider) Capabilities() sandbox.Capabilities {
-	return sandbox.Capabilities{Agents: []string{"opencode"}, Images: image.Supported()}
+	return sandbox.Capabilities{Agents: []string{"opencode", "claude-code"}, Images: image.Supported()}
 }
 func (p *fakeProvider) CheckAvailability(context.Context) error { return nil }
 func (p *fakeProvider) Create(_ context.Context, cfg sandbox.Config) (sandbox.Sandbox, error) {

@@ -63,7 +63,7 @@ func (o creationOptions) resolve(cmd *cobra.Command, defaults config.Defaults, i
 	}
 	if isTerminal(in) {
 		if !cmd.Flags().Changed("agent") {
-			agentName, err = prompt(out, reader, "Agent", []string{"opencode"}, agentName)
+			agentName, err = prompt(out, reader, "Agent", []string{"opencode", "claude-code"}, agentName)
 			if err != nil {
 				return environment.CreateOptions{}, err
 			}
@@ -82,7 +82,7 @@ func (o creationOptions) resolve(cmd *cobra.Command, defaults config.Defaults, i
 		}
 	}
 
-	if err := validateChoice("agent", agentName, []string{"opencode"}); err != nil {
+	if err := validateChoice("agent", agentName, []string{"opencode", "claude-code"}); err != nil {
 		return environment.CreateOptions{}, err
 	}
 	if err := validateChoice("provider", providerName, []string{"podman", "docker"}); err != nil {
