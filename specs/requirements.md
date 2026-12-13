@@ -57,6 +57,7 @@ Verified by U-10, U-13, U-14, U-16, U-18; storage decision is recorded in ADR-00
 - WHEN a user invokes `opodmancode PATH` or `opodmancode .`, THE SYSTEM SHALL launch the agent in that directory.
 - WHEN a user invokes a documented command, THE SYSTEM SHALL accept it in interactive and non-interactive forms.
 - WHEN `--env` is supplied, THE SYSTEM SHALL use that environment for the command only.
+- WHEN the global `stop_on_exit` setting is `on`, THE SYSTEM SHALL stop the owned environment sandbox after a launch, `shell`, or `exec` command exits.
 - WHEN `env use NAME [PATH]` is invoked, THE SYSTEM SHALL change the environment used for that canonical directory and report the new selection.
 - WHEN `env ls [PATH]` or its alias `env list [PATH]` is invoked, THE SYSTEM SHALL list active-provider environments covering that directory (or all active-provider environments when no path is given) and mark the one in use with a visible `current` indicator.
 - WHEN `--env` is supplied to `env ls/list`, THE SYSTEM SHALL mark that override as `current` for the command only if it belongs to the active provider.
@@ -201,8 +202,8 @@ Verified by U-11, U-14, U-18; ADR-0010 records active-provider isolation and ADR
 
 ### R-22 — Global config defaults
 
-- WHEN `config` is invoked, THE SYSTEM SHALL display global settings (active provider, clipboard) and environment defaults (agent, image, network, git identity).
-- WHEN `config provider|clipboard` is invoked, THE SYSTEM SHALL update only that global setting.
+- WHEN `config` is invoked, THE SYSTEM SHALL display global settings (active provider, clipboard, stop-on-exit) and environment defaults (agent, image, network, git identity).
+- WHEN `config provider|clipboard|stop-on-exit` is invoked, THE SYSTEM SHALL update only that global setting.
 - WHEN `config agent|image|network|git.user.name|git.user.email` is invoked, THE SYSTEM SHALL update only that environment default.
 - WHEN `config provider podman|docker` is invoked, THE SYSTEM SHALL require that provider's runtime and SHALL reject the change before saving when it is missing.
 - WHEN `config provider auto` is invoked, THE SYSTEM SHALL resolve and persist a concrete provider using Podman-then-Docker runtime availability and SHALL reject the change before saving when neither runtime is installed.

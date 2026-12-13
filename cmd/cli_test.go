@@ -618,6 +618,45 @@ func TestShellUsesSelectedEnvironmentWorkDir(t *testing.T) {
 	}
 }
 
+func TestShellStopOnExitStopsSandbox(t *testing.T) {
+	deps := newCmdTestDeps(t)
+	root := makeProject(t, "repo")
+	mustExecute(t, deps, "", "env", "create", root, "--name", "curious_otter")
+	mustExecute(t, deps, "", "env", "use", "curious_otter", root)
+	mustExecute(t, deps, "", "config", "stop-on-exit", "on")
+
+	t.Chdir(root)
+	out := mustExecute(t, deps, "", "shell")
+	if !strings.Contains(out, "stopped: curious_otter") {
+		t.Fatalf("shell stop-on-exit output = %q", out)
+	}
+	cfg := singleEnvironment(t, deps)
+	target := deps.provider.sandboxes[cfg.Sandbox.ContainerName]
+	if target == nil || target.stops != 1 {
+		t.Fatalf("sandbox stops = %+v, want 1", target)
+	}
+}
+
+func TestExecStopOnExitStopsSandbox(t *testing.T) {
+	deps := newCmdTestDeps(t)
+	root := makeProject(t, "repo")
+	mustExecute(t, deps, "", "env", "create", root, "--name", "curious_otter")
+	mustExecute(t, deps, "", "env", "use", "curious_otter", root)
+	mustExecute(t, deps, "", "config", "stop-on-exit", "on")
+
+	t.Chdir(root)
+	out := mustExecute(t, deps, "", "exec", "--", "true")
+	if !strings.Contains(out, "stopped: curious_otter") {
+		t.Fatalf("exec stop-on-exit output = %q", out)
+	}
+	cfg := singleEnvironment(t, deps)
+	target := deps.provider.sandboxes[cfg.Sandbox.ContainerName]
+	if target == nil || target.stops != 1 {
+		t.Fatalf("sandbox stops = %+v, want 1", target)
+	}
+}
+
+
 func TestEnvListForDirectoryIncludesCoveringEnvironments(t *testing.T) {
 	deps := newCmdTestDeps(t)
 	root := makeProject(t, "repo")

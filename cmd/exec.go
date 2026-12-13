@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -28,7 +29,7 @@ func addExecutionCommands(root *cobra.Command, factories envFactories) {
 			if err != nil {
 				return err
 			}
-			manager, err := factories.manager()
+			global, _, manager, err := loadGlobalConfigAndManager(factories)
 			if err != nil {
 				return err
 			}
@@ -44,17 +45,26 @@ func addExecutionCommands(root *cobra.Command, factories envFactories) {
 			if err != nil {
 				return err
 			}
-			if err := target.Exec(cmd.Context(), command, sandbox.ExecOptions{
+			runErr := target.Exec(cmd.Context(), command, sandbox.ExecOptions{
 				WorkingDir: selection.WorkDir,
 				Env:        agentEnv,
 				TTY:        tty,
 				Stdin:      cmd.InOrStdin(),
 				Stdout:     cmd.OutOrStdout(),
 				Stderr:     cmd.ErrOrStderr(),
-			}); err != nil {
-				return fmt.Errorf("exec in environment %q (%s): %w", cfg.Name, cfg.Sandbox.Provider, err)
+			})
+			if runErr != nil {
+				runErr = fmt.Errorf("exec in environment %q (%s): %w", cfg.Name, cfg.Sandbox.Provider, runErr)
 			}
-			return nil
+			if global.StopOnExitEnabled() {
+				if err := manager.Stop(context.WithoutCancel(cmd.Context()), cfg.Name); err != nil {
+					return errors.Join(runErr, fmt.Errorf("stop environment %q after exit: %w", cfg.Name, err))
+				}
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "stopped: %s\n", cfg.Name); err != nil {
+					return errors.Join(runErr, err)
+				}
+			}
+			return runErr
 		},
 	}
 	execCmd.Flags().Bool("tty", false, "allocate an interactive TTY (auto-detected by default)")
@@ -68,7 +78,7 @@ func addExecutionCommands(root *cobra.Command, factories envFactories) {
 			if err != nil {
 				return err
 			}
-			manager, err := factories.manager()
+			global, _, manager, err := loadGlobalConfigAndManager(factories)
 			if err != nil {
 				return err
 			}
@@ -84,17 +94,26 @@ func addExecutionCommands(root *cobra.Command, factories envFactories) {
 			if err != nil {
 				return err
 			}
-			if err := target.Shell(cmd.Context(), sandbox.ShellOptions{
+			runErr := target.Shell(cmd.Context(), sandbox.ShellOptions{
 				WorkingDir: selection.WorkDir,
 				Env:        agentEnv,
 				TTY:        tty,
 				Stdin:      cmd.InOrStdin(),
 				Stdout:     cmd.OutOrStdout(),
 				Stderr:     cmd.ErrOrStderr(),
-			}); err != nil {
-				return fmt.Errorf("shell in environment %q (%s): %w", cfg.Name, cfg.Sandbox.Provider, err)
+			})
+			if runErr != nil {
+				runErr = fmt.Errorf("shell in environment %q (%s): %w", cfg.Name, cfg.Sandbox.Provider, runErr)
 			}
-			return nil
+			if global.StopOnExitEnabled() {
+				if err := manager.Stop(context.WithoutCancel(cmd.Context()), cfg.Name); err != nil {
+					return errors.Join(runErr, fmt.Errorf("stop environment %q after exit: %w", cfg.Name, err))
+				}
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "stopped: %s\n", cfg.Name); err != nil {
+					return errors.Join(runErr, err)
+				}
+			}
+			return runErr
 		},
 	}
 	shellCmd.Flags().Bool("tty", false, "allocate an interactive TTY (auto-detected by default)")

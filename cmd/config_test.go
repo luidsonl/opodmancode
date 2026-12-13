@@ -84,8 +84,8 @@ func TestConfigEditUpdatesValues(t *testing.T) {
 	configIsTerminal = func(io.Reader) bool { return true }
 	t.Cleanup(func() { configIsTerminal = orig })
 
-	// Select network (5), set to host, then quit.
-	out := mustExecute(t, deps, "5\nhost\nq\n", "config", "edit")
+	// Select network (6), set to host, then quit.
+	out := mustExecute(t, deps, "6\nhost\nq\n", "config", "edit")
 	if !strings.Contains(out, "Environment defaults") {
 		t.Fatalf("config edit output missing environment defaults: %q", out)
 	}
@@ -109,3 +109,28 @@ func TestConfigGitCommands(t *testing.T) {
 		t.Fatalf("git config = %+v", cfg.Git)
 	}
 }
+
+func TestConfigStopOnExitCommand(t *testing.T) {
+	deps := newCmdTestDeps(t)
+	out := mustExecute(t, deps, "", "config")
+	if !strings.Contains(out, "stop-on-exit: off") {
+		t.Fatalf("config output missing default stop-on-exit: %q", out)
+	}
+
+	out = mustExecute(t, deps, "", "config", "stop-on-exit", "on")
+	if !strings.Contains(out, "stop-on-exit: on") {
+		t.Fatalf("config output missing stop-on-exit on: %q", out)
+	}
+	if got := storedGlobalConfig(t, deps).StopOnExit; got != "on" {
+		t.Fatalf("stored stop_on_exit = %q, want on", got)
+	}
+
+	_, err := executeRootCommand(deps, "", "config", "stop-on-exit", "maybe")
+	if err == nil || !strings.Contains(err.Error(), "unsupported stop-on-exit setting") {
+		t.Fatalf("invalid stop-on-exit error = %v", err)
+	}
+	if got := storedGlobalConfig(t, deps).StopOnExit; got != "on" {
+		t.Fatalf("invalid value changed stop_on_exit = %q", got)
+	}
+}
+

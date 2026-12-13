@@ -117,3 +117,7 @@ All active (non-superseded) tasks `[x]`, all U/I checks passing, all questions Q
 ## Phase 17 — Multi-environment removal
 
 - [x] T-52 Allow `env rm/remove` to remove multiple environments in one command. Refs R-05, R-11, R-17. Depends on T-42. **Done:** `env rm/remove NAME...` accepts one or more names, prompts once with the full name list (or `--force`), removes each owned container/config, clears pointers for each removed environment, prints a per-environment removal result, and reports failures per name without touching unrelated environments; existing removal tests and `TestEnvRemoveMultipleNames` pass (U-10).
+
+## Phase 18 — Stop on exit
+
+- [x] T-53 Add global `stop_on_exit` config for launch, shell, and exec. Refs R-05, R-10, R-14, R-17, R-22. Depends on T-38. **Done:** Global config stores `stop_on_exit` (`on`/`off`, default `off`) with validation/unknown-field preservation; `config stop-on-exit on|off` and config display/edit expose it; when enabled, launch/shell/exec stop the owned environment sandbox after exit (using a non-cancelled context) and report stop failures without masking the original command error; `TestShellStopOnExitStopsSandbox` and `TestExecStopOnExitStopsSandbox` pass.

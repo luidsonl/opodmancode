@@ -36,6 +36,7 @@ func addConfigCommands(root *cobra.Command, factories envFactories) {
 		newDefaultCommand(factories, "image", "environment default", image.Supported(), func(d *config.Defaults, value string) { d.Image = value }),
 		newDefaultCommand(factories, "network", "environment default", []string{"default", "host"}, func(d *config.Defaults, value string) { d.Network = value }),
 		newClipboardCommand(factories),
+		newStopOnExitCommand(factories),
 		newGitCommand(factories, "git.user.name", "Set the global git user.name for sandbox environments", func(g *config.GitConfig, value string) { g.UserName = value }),
 		newGitCommand(factories, "git.user.email", "Set the global git user.email for sandbox environments", func(g *config.GitConfig, value string) { g.UserEmail = value }),
 	)
@@ -124,6 +125,31 @@ func newClipboardCommand(factories envFactories) *cobra.Command {
 	}
 }
 
+func newStopOnExitCommand(factories envFactories) *cobra.Command {
+	allowed := []string{"on", "off"}
+	return &cobra.Command{
+		Use:   "stop-on-exit on|off",
+		Short: "Set the global stop-on-exit setting",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := validateChoice("stop-on-exit setting", args[0], allowed); err != nil {
+				return err
+			}
+			cfg, _, err := loadGlobalConfig(factories, cmd.Context())
+			if err != nil {
+				return err
+			}
+			if err := cfg.SetStopOnExit(args[0]); err != nil {
+				return err
+			}
+			if err := saveGlobalConfig(factories, cfg); err != nil {
+				return err
+			}
+			return printDefaults(cmd, factories, cfg)
+		},
+	}
+}
+
 func applyProviderSetting(cmd *cobra.Command, factories envFactories, value string) (string, error) {
 	report := detectRuntime(factories, cmd.Context())
 	if value == "auto" {
@@ -177,6 +203,7 @@ func runConfigEditor(cmd *cobra.Command, factories envFactories) error {
 	items := []configMenuItem{
 		{key: "provider", scope: "global", options: []string{"auto", "podman", "docker"}},
 		{key: "clipboard", scope: "global", options: []string{config.ClipboardOn, config.ClipboardOff}},
+		{key: "stop-on-exit", scope: "global", options: []string{"on", "off"}},
 		{key: "agent", scope: "environment default", options: []string{"opencode"}},
 		{key: "image", scope: "environment default", options: image.Supported()},
 		{key: "network", scope: "environment default", options: []string{"default", "host"}},
@@ -266,6 +293,8 @@ func configMenuValue(cfg *config.Config, key string) string {
 		return cfg.Defaults.Network
 	case "clipboard":
 		return cfg.Clipboard
+	case "stop-on-exit":
+		return cfg.StopOnExit
 	case "git.user.name":
 		if cfg.Git.UserName == "" {
 			return "(not set)"
@@ -309,6 +338,12 @@ func editConfigItem(cmd *cobra.Command, factories envFactories, reader *bufio.Re
 
 	if item.key == "clipboard" {
 		if err := cfg.SetClipboard(value); err != nil {
+			return err
+		}
+		return saveGlobalConfig(factories, cfg)
+	}
+	if item.key == "stop-on-exit" {
+		if err := cfg.SetStopOnExit(value); err != nil {
 			return err
 		}
 		return saveGlobalConfig(factories, cfg)
@@ -419,6 +454,7 @@ func printDefaults(cmd *cobra.Command, factories envFactories, cfg *config.Confi
 	if err := writeSection("Global settings", [][2]string{
 		{"provider", defaults.Provider},
 		{"clipboard", cfg.Clipboard},
+		{"stop-on-exit", cfg.StopOnExit},
 	}); err != nil {
 		return err
 	}

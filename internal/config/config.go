@@ -53,12 +53,14 @@ func (g GitConfig) IsZero() bool {
 }
 
 // Config is the global configuration file schema. Clipboard is the host
-// clipboard preference ("on"/"off") and DirectoryEnvironments is keyed by
+// clipboard preference ("on"/"off"), StopOnExit controls whether launch/shell/exec
+// stop the sandbox after exit ("on"/"off"), and DirectoryEnvironments is keyed by
 // canonical absolute host paths with environment names as values.
 type Config struct {
 	Version               int               `json:"version"`
 	Defaults              Defaults          `json:"defaults"`
 	Clipboard             string            `json:"clipboard,omitempty"`
+	StopOnExit            string            `json:"stop_on_exit,omitempty"`
 	Git                   GitConfig         `json:"git,omitempty"`
 	DirectoryEnvironments map[string]string `json:"directory_environments,omitempty"`
 
@@ -77,6 +79,7 @@ func New() *Config {
 			Network:  "default",
 		},
 		Clipboard:             ClipboardOn,
+		StopOnExit:            "off",
 		DirectoryEnvironments: make(map[string]string),
 	}
 }
@@ -195,6 +198,9 @@ func (c Config) Validate() error {
 	if err := ValidateClipboard(c.Clipboard); err != nil {
 		return fmt.Errorf("clipboard: %w", err)
 	}
+	if err := ValidateStopOnExit(c.StopOnExit); err != nil {
+		return fmt.Errorf("stop_on_exit: %w", err)
+	}
 	if err := ValidateGitConfig(c.Git); err != nil {
 		return fmt.Errorf("git: %w", err)
 	}
@@ -225,6 +231,17 @@ func ValidateClipboard(value string) error {
 		return nil
 	default:
 		return fmt.Errorf("unsupported clipboard setting %q; supported: on, off", value)
+	}
+}
+
+// ValidateStopOnExit checks the stop-on-exit setting. An empty value means the
+// documented default ("off") so older configs remain valid.
+func ValidateStopOnExit(value string) error {
+	switch value {
+	case "", "on", "off":
+		return nil
+	default:
+		return fmt.Errorf("unsupported stop-on-exit setting %q; supported: on, off", value)
 	}
 }
 
@@ -317,6 +334,23 @@ func (c *Config) SetClipboard(value string) error {
 // ClipboardEnabled reports whether host clipboard forwarding is enabled.
 func (c Config) ClipboardEnabled() bool {
 	return c.Clipboard != ClipboardOff
+}
+
+// SetStopOnExit updates the validated global stop-on-exit setting.
+func (c *Config) SetStopOnExit(value string) error {
+	if err := ValidateStopOnExit(value); err != nil {
+		return err
+	}
+	if value == "" {
+		value = "off"
+	}
+	c.StopOnExit = value
+	return nil
+}
+
+// StopOnExitEnabled reports whether sandboxes should be stopped after exit.
+func (c Config) StopOnExitEnabled() bool {
+	return c.StopOnExit == "on"
 }
 
 // SetGit updates the validated global git identity.
@@ -422,10 +456,13 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 	if c.Clipboard == "" {
 		c.Clipboard = ClipboardOn
 	}
+	if c.StopOnExit == "" {
+		c.StopOnExit = "off"
+	}
 
 	c.unknown = make(map[string]json.RawMessage)
 	known := map[string]bool{
-		"version": true, "defaults": true, "clipboard": true, "git": true, "directory_environments": true,
+		"version": true, "defaults": true, "clipboard": true, "stop_on_exit": true, "git": true, "directory_environments": true,
 	}
 	for key, value := range raw {
 		if !known[key] {

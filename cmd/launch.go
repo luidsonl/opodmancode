@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -59,24 +60,32 @@ func addLaunchCommand(root *cobra.Command, factories envFactories) {
 		if err != nil {
 			return err
 		}
-		if err := manager.Launch(cmd.Context(), selection.Config.Name, agent.LaunchOptions{
+		launchErr := manager.Launch(cmd.Context(), selection.Config.Name, agent.LaunchOptions{
 			WorkingDir: selection.WorkDir,
 			TTY:        tty,
 			Stdin:      cmd.InOrStdin(),
 			Stdout:     cmd.OutOrStdout(),
 			Stderr:     cmd.ErrOrStderr(),
-		}); err != nil {
-			return fmt.Errorf("launch environment %q: %w", selection.Config.Name, err)
+		})
+		if launchErr != nil {
+			launchErr = fmt.Errorf("launch environment %q: %w", selection.Config.Name, launchErr)
 		}
+		var postErr error
 		if recordSelection {
 			if err := global.SetDirectoryEnvironment(dir, selection.Config.Name); err != nil {
-				return err
-			}
-			if err := saveGlobalConfig(factories, global); err != nil {
-				return err
+				postErr = errors.Join(postErr, err)
+			} else if err := saveGlobalConfig(factories, global); err != nil {
+				postErr = errors.Join(postErr, err)
 			}
 		}
-		return nil
+		if global.StopOnExitEnabled() {
+			if err := manager.Stop(context.WithoutCancel(cmd.Context()), selection.Config.Name); err != nil {
+				postErr = errors.Join(postErr, fmt.Errorf("stop environment %q after exit: %w", selection.Config.Name, err))
+			} else if _, err := fmt.Fprintf(cmd.OutOrStdout(), "stopped: %s\n", selection.Config.Name); err != nil {
+				postErr = errors.Join(postErr, err)
+			}
+		}
+		return errors.Join(launchErr, postErr)
 	}
 }
 
